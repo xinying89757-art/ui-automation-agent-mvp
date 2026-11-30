@@ -73,6 +73,27 @@ def resolve_page(query):
     return ranked[0][0]
 
 
+def match_features(text, environment=None, page=None):
+    """Match explicit feature names conservatively and preserve conflicting candidates."""
+    doc = knowledge.catalog('feature-map.yaml')
+    text = str(text or '').casefold()
+    rows = []
+    for ident, item in (doc.get('features') or {}).items():
+        hits = [word for word in [item.get('name'), *(item.get('aliases') or [])]
+                if word and str(word).casefold() in text]
+        if not hits:
+            continue
+        conflict = ('文章' in text and item.get('area') == '产品')
+        conflict |= bool(item.get('environment') and environment != item['environment'])
+        conflict |= bool(page and 'article' in str(page).casefold() and item.get('area') == '产品')
+        rows.append({'id': ident, 'matched_terms': hits, 'applicable': not conflict,
+                     'knowledge_refs': item.get('knowledge_refs', [])})
+    applicable = [row for row in rows if row['applicable']]
+    for row in rows:
+        row['adopted'] = len(rows) == 1 and len(applicable) == 1 and row is applicable[0]
+    return rows
+
+
 def select(case, budget=None):
     """Return relevant records; apply a cumulative token cap only when explicitly requested.
 
@@ -88,7 +109,8 @@ def select(case, budget=None):
         budget = int(budget)
         require(budget > 0, 'max-tokens must be a positive integer')
     index = knowledge.load_index()
-    eligible = [item for item in index if _hard_filter(item, case)]
+    feature_ids = set(case.get('feature_ids') or [])
+    eligible = [item for item in index if _hard_filter(item, case) or (item.get('id') in feature_ids and _hard_filter(item, {k: v for k, v in case.items() if k != 'page'}))]
     docs = [(_tokens(' '.join([str(item.get('page') or ''), str(item.get('route') or ''),
                                str(item.get('frame') or ''), ' '.join(item.get('tags') or []), str(item.get('summary') or '')])), item)
             for item in eligible]
@@ -99,10 +121,10 @@ def select(case, budget=None):
     ranked = []
     for tokens, item in docs:
         score = _bm25(qtokens, tokens, average, len(docs), document_frequency)
-        direct = item.get('id') in set(case.get('direct_ids') or [])
+        direct = item.get('id') in set(case.get('direct_ids') or []) | feature_ids
         if score > 0 or direct: ranked.append((score, item))
     ranked.sort(key=lambda pair: pair[1]['id'])
-    ranked.sort(key=lambda pair: (pair[0], pair[1].get('last_verified') or '', pair[1].get('pass_count', 0), -pair[1].get('fail_count', 0)), reverse=True)
+    ranked.sort(key=lambda pair: (pair[1]['id'] in feature_ids, pair[0], pair[1].get('last_verified') or '', pair[1].get('pass_count', 0), -pair[1].get('fail_count', 0)), reverse=True)
     selected, discarded, read_files, used = [], [], [], 0
     selected_patterns = set()
     for position, (score, item) in enumerate(ranked):

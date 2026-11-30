@@ -251,6 +251,25 @@ def validate():
     pages = catalog('page-map.yaml')
     patterns = catalog('patterns.yaml')
     errors = []
+    feature_doc = catalog('feature-map.yaml')
+    if feature_doc:
+        import yaml
+        tree = yaml.compose((_root() / 'feature-map.yaml').read_text(encoding='utf-8'))
+        for key, value in tree.value:
+            if key.value == 'features' and isinstance(value, yaml.MappingNode):
+                names = [node.value for node, _ in value.value]
+                if len(names) != len(set(names)): errors.append('duplicate feature id')
+        features = feature_doc.get('features')
+        if feature_doc.get('schema_version') != 'uia-feature-map.v1' or not isinstance(features, dict):
+            errors.append('invalid feature map')
+        else:
+            ids = {row.get('id') for row in load_index()}
+            for ident, feature in features.items():
+                if not isinstance(feature, dict) or not feature.get('name') or not isinstance(feature.get('aliases'), list) or not isinstance(feature.get('knowledge_refs'), list):
+                    errors.append('invalid feature: ' + ident)
+                    continue
+                for ref in feature['knowledge_refs']:
+                    if ref not in ids: errors.append('missing feature knowledge reference: ' + str(ref))
     try: safe_tree(patterns)
     except Exception: errors.append('patterns contain unsafe metadata')
     schema_path = common.ROOT / 'schemas/knowledge-index.schema.json'
@@ -373,14 +392,19 @@ def local_matches(base, spec, text):
 
 def match_run(base, m):
     """Select per-case resources through the replaceable index retrieval interface."""
-    from .retrieval import select, resolve_page
-    output = {'matched': {}, 'unmatched_cases': [], 'discarded': {}, 'budgets': {}}
+    from .retrieval import select, resolve_page, match_features
+    output = {'matched': {}, 'unmatched_cases': [], 'discarded': {}, 'budgets': {}, 'features': {}}
     for cid, case in m.get('cases', {}).items():
         source = read_json(base / case['source']) if case.get('source') and (base / case['source']).is_file() else {}
         spec_path = base / case.get('case_spec', '')
         spec = read_yaml(spec_path) if spec_path.is_file() else {}
         text = ' '.join(str(x or '') for x in (case.get('title'), case.get('module'), spec.get('intent'), spec.get('feature'), source.get('title')))
-        page = spec.get('start_page') or case.get('page') or resolve_page(text)
+        text += ' ' + ' '.join(str(x) for x in (source.get('steps') or []))
+        explicit_page = spec.get('start_page') or case.get('page')
+        features = match_features(text, (m.get('config', {}).get('environment') or {}).get('id'), explicit_page)
+        refs = [ref for row in features if row['adopted'] for ref in row['knowledge_refs']]
+        output['features'][cid] = features
+        page = explicit_page or resolve_page(text)
         targets = list(dict.fromkeys([str(row.get('target')) for row in spec.get('steps', [])
                                       if isinstance(row, dict) and row.get('target')]
                                      + [str(check.get('target')) for assertion in spec.get('assertions', [])
@@ -407,8 +431,10 @@ def match_run(base, m):
         retrieval = select({'page': page, 'frame': frame, 'route': spec.get('route'),
                             'title': case.get('title'), 'module': case.get('module'),
                             'intent': spec.get('intent'), 'feature': spec.get('feature'),
-                            'targets': targets, 'direct_ids': sorted(direct_ids), 'text': text}) if page else {'selected': [], 'discarded': [], 'max_tokens': None, 'used_tokens': 0, 'truncated': False}
+                            'targets': targets, 'direct_ids': sorted(direct_ids), 'feature_ids': refs, 'text': text}) if page or refs else {'selected': [], 'discarded': [], 'max_tokens': None, 'used_tokens': 0, 'truncated': False}
         selected = {item['id']: item for item in retrieval['selected']}
+        for row in features:
+            row['loaded_refs'] = [ref for ref in row['knowledge_refs'] if ref in selected]
         for item in local_matches(base, spec, text):
             selected[item['id']] = item
 

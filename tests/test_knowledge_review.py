@@ -102,6 +102,21 @@ class KnowledgeReviewTests(unittest.TestCase):
         self.assertEqual(shared.read_bytes(), before)
         self.assertIsNone(entries.resolve('产品描述'))
 
+    def test_feature_review_only_writes_approved_feature(self):
+        entry = {'schema_version':'entry-hints.v1','entries': {'product': {'label':'product', 'status':'stable'}}}
+        common.atomic_write(knowledge.ROOT / 'entries.yaml', entry, as_yaml=True)
+        knowledge.sync_layout(entries=entry)
+        common.atomic_write(knowledge.ROOT / 'feature-map.yaml', {'schema_version':'uia-feature-map.v1','features':{}}, as_yaml=True)
+        self.m['knowledge_review_candidates'] = [
+            {'kind':'feature','id':name,'scope':'product','evidence':['evidence.json'],
+             'after':{'name':name,'aliases':[name], 'knowledge_refs':['entry.product']}}
+            for name in ('first', 'second')]
+        self.make_review()
+        result = knowledge_review.writeback(self.base, self.m, self.review)
+        self.assertEqual([row['id'] for row in result['applied']], ['first'])
+        self.assertEqual(set(knowledge.catalog('feature-map.yaml')['features']), {'first'})
+        self.assertTrue(knowledge_review.writeback(self.base, self.m, self.review)['already_applied'])
+
     def test_reject_and_defer_do_not_write(self):
         self.make_review(('reject','defer'))
         self.assertEqual(knowledge_review.writeback(self.base,self.m,self.review)['applied'], [])

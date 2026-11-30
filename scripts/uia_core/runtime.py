@@ -334,7 +334,7 @@ def begin_batch(base, m, case_ids, headed=False, rerun=False):
     if knowledge_file.is_file():
         selected_knowledge = read_json(knowledge_file)
         atomic_write(knowledge_snapshot, {'matched': {cid: selected_knowledge.get('matched', {}).get(cid, {})
-                                                     for cid in case_ids}})
+                                                     for cid in case_ids}, 'features': {cid: selected_knowledge.get('features', {}).get(cid, []) for cid in case_ids}})
     # Freeze catalogs actually read by the navigation helper, even when a test did
     # not list them as static imports. Future shared writebacks cannot change a batch.
     knowledge_snapshot_dir = directory / 'snapshot/knowledge'

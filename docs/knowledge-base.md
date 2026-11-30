@@ -30,3 +30,9 @@ Agent-curated, successful-execution-backed discoveries may be added with `uia.py
 `uia.py kb prune` marks records not verified for 90 days as stale. Records with no hits for 180 days are listed as deletion candidates; the command never deletes them. Review and removal happen through a human-reviewed PR.
 
 The fixed pipeline reports `re_explored_known_pages`; any positive count is surfaced as a process issue in report and status/next output. This makes a repeated exploration of a known page visible rather than silently normalizing it.
+
+## Feature Map
+
+`feature-map.yaml` maps feature names and aliases to scoped existing knowledge IDs. `go` and `kb query` match the case title, module and steps before retrieval. A unique match in the stated environment supplies navigation hints and prioritizes its referenced entries; conflicting or ambiguous matches remain candidates. Confirmed case specifications and business assertions remain authoritative. `knowledge-match.json` records feature candidates and loaded references, and batches retain the matching snapshot.
+
+Feature candidates use `kb propose` with `kind: feature`, the stable feature ID, scope, verified references and execution evidence. The existing report review and `kb writeback --review` publish approved entries.

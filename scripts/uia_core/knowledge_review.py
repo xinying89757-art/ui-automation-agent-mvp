@@ -22,7 +22,7 @@ def candidates(base, m):
     rows = []
     for item in m.get('knowledge_review_candidates', []):
         row = copy.deepcopy(item)
-        require(row.get('kind') in {'entry', 'target', 'experience'}, 'Unsupported knowledge candidate kind')
+        require(row.get('kind') in {'entry', 'target', 'experience', 'feature'}, 'Unsupported knowledge candidate kind')
         require(isinstance(row.get('id'), str) and row['id'], 'Candidate requires stable id')
         require(row.get('scope') and isinstance(row.get('after'), dict), 'Candidate requires scope and content')
         refs = row.get('evidence') or []
@@ -30,7 +30,7 @@ def candidates(base, m):
         for ref in refs:
             evidence = common.inside(base, ref)
             require(evidence.is_file(), 'Knowledge evidence is missing', ref)
-        filename, section = {'entry': ('entries.yaml', 'entries'), 'target': ('page-map.yaml', 'targets'), 'experience': ('experience.yaml', 'entries')}[row['kind']]
+        filename, section = {'entry': ('entries.yaml', 'entries'), 'target': ('page-map.yaml', 'targets'), 'experience': ('experience.yaml', 'entries'), 'feature': ('feature-map.yaml', 'features')}[row['kind']]
         row['before'] = knowledge.catalog(filename).get(section, {}).get(row['id'])
         row['source_run'] = m['run_id']
         row['evidence_hashes'] = {ref: common.file_hash(common.inside(base, ref)) for ref in refs}
@@ -44,7 +44,7 @@ def candidates(base, m):
 def propose(base, m, row, replace=False):
     """Record an evidence-backed candidate in this run, without changing shared knowledge."""
     from .secrets import scrub_text
-    require(isinstance(row, dict) and row.get('kind') in {'entry', 'target', 'experience'}, 'Invalid candidate')
+    require(isinstance(row, dict) and row.get('kind') in {'entry', 'target', 'experience', 'feature'}, 'Invalid candidate')
     from .specs import has_snapshot_ref
     require(not has_snapshot_ref(row), 'Candidate cannot contain a temporary snapshot reference')
     text = json.dumps(row, ensure_ascii=False)
@@ -118,8 +118,8 @@ def writeback(base, m, review_file):
     lock_file = root.parent / '.uia-knowledge-writeback.lock'
     with lock_file.open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        docs = {name: knowledge.catalog(name) for name in ('entries.yaml', 'page-map.yaml', 'experience.yaml')}
-        mapping = {'entry': ('entries.yaml', 'entries'), 'target': ('page-map.yaml', 'targets'), 'experience': ('experience.yaml', 'entries')}
+        docs = {name: knowledge.catalog(name) for name in ('entries.yaml', 'page-map.yaml', 'experience.yaml', 'feature-map.yaml')}
+        mapping = {'entry': ('entries.yaml', 'entries'), 'target': ('page-map.yaml', 'targets'), 'experience': ('experience.yaml', 'entries'), 'feature': ('feature-map.yaml', 'features')}
         for row in approved:
             filename, section = mapping[row['kind']]
             actual = docs[filename].setdefault(section, {}).get(row['id'])
@@ -127,6 +127,11 @@ def writeback(base, m, review_file):
                 refreshed = {item['id']: item for item in candidates(base, m)}
                 _reject_conflicts(base, m, refreshed, [row['id']])
             docs[filename][section][row['id']] = row['after']
+        valid_refs = {item['id'] for item in knowledge.load_index() if item.get('status') in {'stable', 'verified'}}
+        for row in approved:
+            if row['kind'] == 'feature':
+                refs = row['after'].get('knowledge_refs')
+                require(isinstance(refs, list) and refs and all(ref in valid_refs for ref in refs), 'Feature requires verified knowledge references')
         targets = docs['page-map.yaml'].get('targets', {})
         for row in approved:
             if row['kind'] == 'target':
@@ -149,7 +154,7 @@ def writeback(base, m, review_file):
                 knowledge.sync_layout(pages=docs['page-map.yaml'], entries=docs['entries.yaml'], experience=docs['experience.yaml'])
             finally:
                 knowledge.ROOT = old_root
-            selected_ids = {('target.' if row['kind'] == 'target' else row['kind'] + '.') + row['id'] for row in approved}
+            selected_ids = {('target.' if row['kind'] == 'target' else row['kind'] + '.') + row['id'] for row in approved if row['kind'] != 'feature'}
             staged_index = read_yaml(stage / 'index.yaml')
             new_items = {row['id']: row for row in staged_index.get('entries', []) if row['id'] in selected_ids}
             require(set(new_items) == selected_ids, 'Approved entries could not be indexed')
@@ -167,7 +172,8 @@ def writeback(base, m, review_file):
             runner = common.ROOT / 'assets/playwright-runner/knowledge'
             for name in {mapping[row['kind']][0] for row in approved}:
                 writes[root / name] = (stage / name).read_bytes()
-                writes[runner / name] = (stage / name).read_bytes()
+                if name != 'feature-map.yaml':
+                    writes[runner / name] = (stage / name).read_bytes()
             backups = {p: p.read_bytes() if p.exists() else None for p in writes}
             try:
                 for path, content in writes.items():

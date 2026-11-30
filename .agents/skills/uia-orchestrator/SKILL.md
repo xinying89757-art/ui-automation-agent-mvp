@@ -16,7 +16,7 @@ do not invoke Claude Code `Task()` or assume a shell script can invoke the model
 `uia go` and `uia preflight` check login, target-site selection, and the content editor before any case runs. A failure marks the batch `environment_blocked` and stops. Treat `SITE_NOT_ACCESSIBLE`, login failures, and site-load timeouts as environment blockers. The first ready case runs alone in a new run. Later full batches use the configured smoke gate and first-result budget.
 
 Before any question, exploration planning, or spec generation, use the automatic
-per-case knowledge match written by `uia go` in `knowledge-match.json`. Retrieval
+per-case knowledge match written by `uia go` in `knowledge-match.json`, including feature candidates and loaded references. Treat unconfirmed feature matches as navigation clues and retain confirmed page and case-spec scope. Retrieval
 uses the index and loads only matched page/frame/version records; never load the
 whole knowledge directory into a prompt. The default has no token truncation. Use
 `uia.py kb query --case CASE_ID [--max-tokens N]` only when a focused query is needed;

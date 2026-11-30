@@ -1,0 +1,20 @@
+schema_version: uia-feature-map.v1
+features:
+  product_saved_link:
+    name: 编辑产品描述中的已有链接
+    aliases: [nofollow, 已有链接, 重新编辑链接, 修改超链接, 链接回读]
+    area: 产品
+    environment: production
+    knowledge_refs: [entry.product-description-editor-entry, experience.product-saved-link-panel-readback]
+  product_markdown_import:
+    name: 产品描述 Markdown 导入
+    aliases: [markdown, 导入markdown, 粘贴markdown]
+    area: 产品
+    environment: production
+    knowledge_refs: [entry.product-description-editor-entry]
+  product_faq:
+    name: 产品描述 FAQ 组件
+    aliases: [faq, 常见问题, 问答组件]
+    area: 产品
+    environment: production
+    knowledge_refs: [entry.product-description-editor-entry, target.faq-editor.entry.faq.component.entry]

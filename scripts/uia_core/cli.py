@@ -656,16 +656,23 @@ def execute(args):
         spec_path = run_path.parent / case.get('case_spec', '')
         spec = read_yaml(spec_path) if spec_path.is_file() else {}
         source = read_json(run_path.parent / case['source']) if case.get('source') and (run_path.parent / case['source']).is_file() else {}
-        from .retrieval import select, resolve_page
+        from .retrieval import select, resolve_page, match_features
         text = ' '.join(str(x or '') for x in (case.get('title'), case.get('module'), spec.get('intent'), source.get('title'), source.get('expected')))
+        text += ' ' + ' '.join(str(x) for x in (source.get('steps') or []))
+        features = match_features(text, (manifest.get('config', {}).get('environment') or {}).get('id'), spec.get('start_page'))
+        refs = [ref for row in features if row['adopted'] for ref in row['knowledge_refs']]
         page = spec.get('start_page') or resolve_page(text)
-        if not page:
+        if not page and not refs:
             from .knowledge import local_matches
             return {'selected': [], 'run_local': local_matches(run_path.parent, spec, text), 'discarded': [],
                     'max_tokens': args.max_tokens, 'used_tokens': 0, 'truncated': False}
         query = {'page': page, 'frame': spec.get('frame'), 'version': spec.get('version'), 'title': case.get('title'),
-                 'module': case.get('module'), 'intent': spec.get('intent'), 'text': text}
+                 'module': case.get('module'), 'intent': spec.get('intent'), 'text': text, 'feature_ids': refs}
         result = select(query, budget=args.max_tokens)
+        selected_ids = {row['id'] for row in result['selected']}
+        for row in features:
+            row['loaded_refs'] = [ref for ref in row['knowledge_refs'] if ref in selected_ids]
+        result['features'] = features
         from .knowledge import local_matches
         local = local_matches(run_path.parent, spec, text)
         result['run_local'] = local

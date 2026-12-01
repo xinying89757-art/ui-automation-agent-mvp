@@ -13,7 +13,7 @@ ENVIRONMENT_RE = re.compile(
     r"ENVIRONMENT_REQUIRED|SITE_PERMISSION_DENIED|SITE_PERMISSION_UNVERIFIED|SITE_AMBIGUOUS|"
     r"SITE_AREA_NOT_READY|SITE_REQUIRED|EDITOR_POPUP_MISSING|UIA_ENVIRONMENT_BLOCKED|"
     r"net::ERR_|ERR_CONNECTION|ERR_NAME_NOT_RESOLVED|ERR_TIMED_OUT|ERR_INTERNET_DISCONNECTED|"
-    r"站点加载超时|网站不可达|入口不可达|登录超时|目标网站不可达|内容编辑器没有打开",
+    r"云平台要求重新登录|登录态已过期|站点加载超时|网站不可达|入口不可达|登录超时|目标网站不可达|内容编辑器没有打开",
     re.I,
 )
 _SITE_TIMEOUT = re.compile(r"timeout|timed out", re.I)

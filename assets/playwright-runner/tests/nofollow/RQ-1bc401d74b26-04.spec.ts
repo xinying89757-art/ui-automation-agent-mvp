@@ -1,6 +1,6 @@
 import { test, expect, businessAssertion } from '../../support/fixtures.js';
 import { waitForSavedLinkPanel } from '../../flows/link-panel-readiness.mjs';
-import { openNewProduct, fillProductName, editorFrame, openPanel, selectLink, saveProduct, reopenOwnedProduct } from './product-link-helpers.js';
+import { openNewProduct, fillProductName, editorFrame, openPanel, selectLink, saveLinkPanel, enterDescription, saveProduct, reopenOwnedProduct } from './product-link-helpers.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -40,7 +40,7 @@ test('[RQ-1bc401d74b26-04] 创建并重新打开产品中的链接', async ({ ca
   // @step S7
   await businessAssertion('A1',async observe=>{observe(firstAddress);observe(initialChecked,1);expect(firstAddress).toBe('https://example.com/');});
   // @step S8
-  await editor.getByRole('button',{name:'保存',exact:true}).click();
+  await saveLinkPanel(editor);
   // @step S9
   link=editor.locator('[contenteditable="true"] a').filter({hasText:'Imported link'});
   await link.waitFor({state:'attached',timeout:10000});

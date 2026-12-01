@@ -25,3 +25,59 @@ class ReclassifiedRepairTest(unittest.TestCase):
             with self.assertRaises(Exception): repair(base, run, 'C', 'proof.json')
 
 if __name__ == '__main__': unittest.main()
+
+class RepairCycleTest(unittest.TestCase):
+    def test_new_cycle_requires_new_evidence_and_preserves_history(self):
+        import json
+        from uia_core.common import UiaError
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / 'observation.json').write_text('{}')
+            diagnosis = {'case_id': 'C', 'batch_id': 'B', 'observation': 'toolbar absent',
+                         'change': 'wait for editor', 'evidence': ['observation.json']}
+            (base / 'diagnosis.json').write_text(json.dumps(diagnosis))
+            attempt = {'result':'automation_failure', 'cleanup_verified':True, 'batch_id':'B'}
+            case = {'case_id':'C', 'attempts':[attempt], 'result':'automation_failure',
+                    'repair_rounds':2, 'fixture_ids':[]}
+            run = {'cases':{'C':case}, 'config':{'execution':{'repair_rounds':2}},
+                   'history':[], 'batches':[], 'contaminated_fixtures':{}}
+            with self.assertRaises(UiaError):
+                repair(base, run, 'C', 'diagnosis.json')
+            self.assertEqual(repair(base, run, 'C', 'diagnosis.json', new_cycle=True)['repair_round'], 1)
+            self.assertEqual(case['repair_cycles'][0]['rounds'], 2)
+            self.assertEqual(case['repair_cycles'][1]['rounds'], 1)
+            case['result'] = 'automation_failure'
+            with self.assertRaises(UiaError):
+                repair(base, run, 'C', 'diagnosis.json', new_cycle=True)
+            self.assertEqual(case['repair_rounds'], 1)
+            case['result'] = 'business_failure'
+            attempt['result'] = 'business_failure'
+            with self.assertRaises(UiaError):
+                repair(base, run, 'C', 'diagnosis.json', new_cycle=True)
+
+
+    def test_cycle_checks_diagnosis_and_fixture_recovery(self):
+        import json
+        from uia_core.common import UiaError
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / 'proof.json').write_text('{}')
+            evidence = {'case_id':'C', 'batch_id':'B', 'observation':'new',
+                        'change':'fix', 'evidence':['proof.json']}
+            (base / 'diagnosis.json').write_text(json.dumps(evidence))
+            case = {'case_id':'C', 'attempts':[{'result':'automation_failure',
+                    'cleanup_verified':False, 'setup_started':True, 'batch_id':'B'}],
+                    'result':'automation_failure', 'repair_rounds':2, 'fixture_ids':['F']}
+            independent = {'case_id':'D', 'work_status':'runnable'}
+            run = {'cases':{'C':case,'D':independent}, 'history':[], 'batches':[],
+                   'contaminated_fixtures':{'F':{}}, 'config':{'execution':{'repair_rounds':2}}}
+            with self.assertRaises(UiaError):
+                repair(base, run, 'C', 'diagnosis.json', new_cycle=True)
+            self.assertEqual(independent['work_status'], 'runnable')
+            case['attempts'][0]['cleanup_verified'] = True
+            run['contaminated_fixtures'] = {}
+            evidence.pop('observation')
+            (base / 'diagnosis.json').write_text(json.dumps(evidence))
+            with self.assertRaises(UiaError):
+                repair(base, run, 'C', 'diagnosis.json', new_cycle=True)
+            self.assertEqual(case['repair_rounds'], 2)

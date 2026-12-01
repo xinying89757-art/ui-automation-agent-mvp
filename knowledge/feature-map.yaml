@@ -1,6 +1,8 @@
 schema_version: uia-feature-map.v1
 features:
   product_saved_link:
+    map_file: features/product_saved_link.md
+    status: draft
     name: 编辑产品描述中的已有链接
     aliases: [nofollow, 已有链接, 重新编辑链接, 修改超链接, 链接回读]
     area: 产品

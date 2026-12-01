@@ -1,6 +1,6 @@
 import { test, expect, businessAssertion } from '../../support/fixtures.js';
 import { waitForSavedLinkPanel } from '../../flows/link-panel-readiness.mjs';
-import { openNewProduct, fillProductName, editorFrame, openPanel, selectLink, saveProduct, reopenOwnedProduct } from './product-link-helpers.js';
+import { openNewProduct, fillProductName, editorFrame, openPanel, selectLink, saveLinkPanel, enterDescription, saveProduct, reopenOwnedProduct } from './product-link-helpers.js';
 
 test('[RQ-1bc401d74b26-02] 保存并重新打开产品链接', async ({ caseContext }) => {
   const name = caseContext.ownerMarker;
@@ -12,7 +12,7 @@ test('[RQ-1bc401d74b26-02] 保存并重新打开产品链接', async ({ caseCont
   // @step S3
   let editor = await editorFrame(page);
   const editable = editor.locator('[contenteditable="true"]');
-  await editable.fill('Checked link');
+  await enterDescription(editor, 'Checked link');
   // @step S4
   await selectLink(page,editor,editable.locator('p').first());
   // @step S5
@@ -28,7 +28,7 @@ test('[RQ-1bc401d74b26-02] 保存并重新打开产品链接', async ({ caseCont
   // @step S8
   await panel.checkbox.check();
   // @step S9
-  await editor.getByRole('button',{name:'保存',exact:true}).click();
+  await saveLinkPanel(editor);
   // @step S10
   let link = editor.locator('[contenteditable="true"] a').filter({hasText:'Checked link'});
   await link.waitFor({state:'attached',timeout:10000});

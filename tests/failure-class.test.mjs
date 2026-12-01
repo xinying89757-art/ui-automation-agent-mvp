@@ -13,3 +13,7 @@ test('site not found and login timeouts are environment, not automation', () => 
   assert.equal(classifyFailure('UIA_BUSINESS_FAILURE: wrong title', 'failed').failure_class, 'product');
   assert.equal(classifyFailure('UIA_PRODUCT_CONFIRMATION: which product', 'failed').failure_class, 'product');
 });
+
+test('expired session is an environment blocker', () => {
+  assert.equal(classifyFailure('Error: 云平台要求重新登录', 'failed').result, 'environment_blocked');
+});

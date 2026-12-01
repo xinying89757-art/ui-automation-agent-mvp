@@ -9,7 +9,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from . import common, knowledge
+from . import common, feature_maps, knowledge
 from .common import atomic_write, now, read_json, read_yaml, require
 
 
@@ -34,6 +34,9 @@ def candidates(base, m):
         row['before'] = knowledge.catalog(filename).get(section, {}).get(row['id'])
         row['source_run'] = m['run_id']
         row['evidence_hashes'] = {ref: common.file_hash(common.inside(base, ref)) for ref in refs}
+        if row['kind'] == 'feature' and row['after'].get('map_file'):
+            path = feature_maps.map_file(knowledge._root(), row['after']['map_file'])
+            row['map_sha256'] = common.file_hash(path)
         row['version'] = fingerprint(row)
         rows.append(row)
     require(len({x['id'] for x in rows}) == len(rows), 'Duplicate candidate id')
@@ -52,22 +55,29 @@ def propose(base, m, row, replace=False):
     evidence = row.get('evidence') or []
     require(isinstance(evidence, list) and evidence, 'Candidate requires batch evidence')
     after = row.get('after') or {}
-    proof = after.get('provenance') or {}
-    case_ids = proof.get('verified_by')
-    require(isinstance(case_ids, list) and case_ids and all(isinstance(x, str) for x in case_ids),
-            'Candidate requires verified case IDs')
-    require(proof.get('source_run') == m.get('run_id') and proof.get('verified_at') and after.get('last_verified'),
-            'Candidate requires source run and verification date')
-    require(set(proof.get('evidence') or []) == set(evidence), 'Candidate provenance must match evidence')
-    require(row.get('kind') != 'entry' or after.get('arrival_signal'), 'Entry requires an arrival signal')
-    passed_cases = set()
-    for ref in evidence:
-        path = common.inside(base, ref)
-        require(path.is_file(), 'Knowledge evidence is missing', ref)
-        if path.name == 'case-results.json':
-            document = read_json(path)
-            passed_cases.update(x.get('case_id') for x in document.get('cases', []) if x.get('result') == 'passed')
-    require(set(case_ids) <= passed_cases, 'Candidate case IDs require successful batch evidence')
+    if row['kind'] == 'feature' and after.get('status') == 'verified':
+        refs = {item['id'] for item in knowledge.load_index() if item.get('status') in {'stable', 'verified'}}
+        row = copy.deepcopy(row)
+        after = row['after']
+        after['verification'] = feature_maps.verification_for(base, m, row['id'], evidence)
+        feature_maps.validate_entry(knowledge._root(), after, refs)
+    else:
+        proof = after.get('provenance') or {}
+        case_ids = proof.get('verified_by')
+        require(isinstance(case_ids, list) and case_ids and all(isinstance(x, str) for x in case_ids),
+                'Candidate requires verified case IDs')
+        require(proof.get('source_run') == m.get('run_id') and proof.get('verified_at') and after.get('last_verified'),
+                'Candidate requires source run and verification date')
+        require(set(proof.get('evidence') or []) == set(evidence), 'Candidate provenance must match evidence')
+        require(row.get('kind') != 'entry' or after.get('arrival_signal'), 'Entry requires an arrival signal')
+        passed_cases = set()
+        for ref in evidence:
+            path = common.inside(base, ref)
+            require(path.is_file(), 'Knowledge evidence is missing', ref)
+            if path.name == 'case-results.json':
+                document = read_json(path)
+                passed_cases.update(x.get('case_id') for x in document.get('cases', []) if x.get('result') == 'passed')
+        require(set(case_ids) <= passed_cases, 'Candidate case IDs require successful batch evidence')
     rows = m.setdefault('knowledge_review_candidates', [])
     existing = next((i for i, item in enumerate(rows) if item.get('id') == row.get('id')), None)
     require(existing is None or replace, 'Candidate ID already exists; use --replace')
@@ -132,6 +142,16 @@ def writeback(base, m, review_file):
             if row['kind'] == 'feature':
                 refs = row['after'].get('knowledge_refs')
                 require(isinstance(refs, list) and refs and all(ref in valid_refs for ref in refs), 'Feature requires verified knowledge references')
+                after = row['after']
+                feature_maps.validate_entry(root, after, valid_refs)
+                if after.get('map_file'):
+                    expected = row.get('map_sha256')
+                    require(common.file_hash(feature_maps.map_file(root, after['map_file'])) == expected,
+                            'Feature map changed during review')
+                if after.get('status') == 'verified':
+                    require(after['verification'] == feature_maps.verification_for(base, m, row['id'], row['evidence']),
+                            'Verified feature no longer matches its check')
+
         targets = docs['page-map.yaml'].get('targets', {})
         for row in approved:
             if row['kind'] == 'target':

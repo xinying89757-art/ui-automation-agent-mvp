@@ -198,7 +198,7 @@ def make_report(base, m, writeback=False, *, as_run=False):
     for c in m["cases"].values():
         records.append({k: c.get(k) for k in ("case_id", "original_id", "title", "module", "priority",
                        "sheet", "rows", "stage", "work_status", "result", "stability", "pass_streak",
-                       "flow_ids", "fixture_ids", "repair_rounds", "attempts", "feedback", "classification", "classification_history", "case_spec", "review_binding", "spec_first_lint", "spec_lint", "remote_status")})
+                       "flow_ids", "fixture_ids", "repair_rounds", "repair_cycles", "attempts", "feedback", "classification", "classification_history", "case_spec", "review_binding", "spec_first_lint", "spec_lint", "remote_status")})
         records[-1]['failure_class'] = failure_class_for_case(c)
         records[-1]['result_label'] = zh(c.get('result'))
         records[-1]['script_binding'] = c.get('script_binding')
@@ -277,6 +277,9 @@ def make_report(base, m, writeback=False, *, as_run=False):
                "remote_checks": m.get("remote_checks", {}), "opening": blocks, "summary": s, "metrics": metrics, "flow_metrics": flow_metrics, "source": m["sources"], "cases": records,
                "questions": questions, "unresolved_sheets": [x for src in m["sources"] for x in src.get("unresolved_sheets", [])],
                "source_update_required": m.get("source_update_required", False), "delivery_complete": False}
+    map_checks = m.get('feature_map_checks', [])
+    if map_checks:
+        payload['feature_map_checks'] = map_checks
     if text_request:
         payload['text_request'] = {key: text_request[key] for key in ('kind', 'title', 'references', 'historical_actual', 'sha256')}
         if text_request['kind'] == 'bug':
@@ -375,6 +378,27 @@ th{background:#23415a;color:white}a{color:#0069a3}pre{white-space:pre-wrap}secti
             for title in info.get('pending_review', []):
                 body += '<p>待审核　' + escape(title) + '</p>'
             body += '</details>'
+    body += '<h2>修复轮次</h2><ul>'
+    for row in records:
+        cycles = row.get('repair_cycles') or [{'cycle': 1, 'rounds': row.get('repair_rounds', 0), 'legacy': True}]
+        for cycle in cycles:
+            body += '<li>' + escape(row['case_id']) + ' · 第 ' + escape(str(cycle.get('cycle', 1))) + ' 轮 · 修复 ' + escape(str(cycle.get('rounds', 0))) + ' 次'
+            body += ' · 证据 ' + link(cycle.get('evidence')) + '</li>'
+    body += '</ul>'
+    if map_checks:
+        body += '<h2>功能地图验证</h2>'
+        for check in map_checks:
+            body += '<p>' + escape(check['feature_id']) + ' · ' + ('符合审核条件' if check['eligible'] else '未达验收条件') + ' · ' + link(check['evidence']) + '</p>'
+            body += '<p>地图版本 ' + escape(check['map_sha256']) + ' · 用时 ' + escape(check['duration_ms'] / 1000) + ' 秒 · 主动探索 ' + escape(check['exploration_ms'] / 1000) + ' 秒 · 人工提示 ' + escape(check['human_prompts']) + ' 次</p>'
+            body += '<p>本轮地图 ' + link(check.get('map_snapshot')) + '</p>'
+            body += '<p>操作者 ' + ('独立' if check['independent_operator'] else '参与过原运行')
+            body += ' · 清理 ' + ('已确认' if check['cleanup_verified'] else '未确认') + '</p>'
+            if check['blocker']:
+                body += '<p>卡点 ' + escape(check['blocker']) + '</p>'
+            body += '<ul>'
+            for step in check['steps']:
+                body += '<li>' + escape(step['id']) + ' · ' + ('通过' if step['outcome'] == 'passed' else '受阻') + ' · ' + link(step['evidence']) + '</li>'
+            body += '</ul>'
     body += '<h2>历史尝试与重分类</h2><ul>'
     for row in records:
         for attempt in row.get('attempts') or []:

@@ -51,6 +51,37 @@ export async function fillProductName(page: any, name: string) {
   }
   throw new Error('UIA_AUTOMATION_FAILURE: product name field was not ready');
 }
+export async function enterDescription(editor: any, text: string) {
+  const editable = editor.locator('[contenteditable="true"]');
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await editable.waitFor({state:'visible', timeout:15000});
+    await editable.click();
+    await editable.press('ControlOrMeta+A');
+    await editable.pressSequentially(text, {delay:80});
+    try {
+      await expect(editable).toHaveText(text, {timeout:5000});
+      let stableSince = 0;
+      await expect.poll(async () => {
+        if (await editable.textContent() !== text) {
+          stableSince = 0;
+          return false;
+        }
+        stableSince ||= Date.now();
+        return Date.now() - stableSince >= 1200;
+      }, {timeout:5000, intervals:[200]}).toBe(true);
+      return;
+    } catch {
+      // The editor may replace its content while it initializes.
+    }
+  }
+  throw new Error('UIA_AUTOMATION_FAILURE: editor did not retain the entered description');
+}
+export async function saveLinkPanel(editor: any) {
+  const address = editor.getByPlaceholder('输入链接');
+  const row = address.locator('xpath=ancestor::div[contains(concat(" ",normalize-space(@class)," ")," link-row ")][1]');
+  const save = row.getByRole('button', {name:'保存', exact:true});
+  await test.step('uia-step:link.save-panel', () => save.click({timeout:15000}));
+}
 export function checkbox(editor: any) {
   return editor.getByText('nofollow（搜索引擎不跟踪此链接）',{exact:true}).locator('..').locator('input[type=checkbox]');
 }

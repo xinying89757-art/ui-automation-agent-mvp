@@ -495,6 +495,7 @@ def register(base, m, cid, registration):
         require(registration.get("case_id") == cid, "Registration case ID mismatch")
         return register_script(base, m, cid, registration["script"])
     c = m["cases"][cid]
+    require(c.get("result") not in {"automation_failure", "business_failure", "save_not_persisted", "product_confirmation", "environment_blocked"}, "Resolve failed case before registration")
     require(not m.get("active_batch"), "Cannot register while a batch is active")
     require(not any(q["status"] == "open" and cid in q["case_ids"] for q in m["questions"].values()),
             "Resolve this case's pending questions before registration")

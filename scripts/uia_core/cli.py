@@ -142,7 +142,7 @@ def parser():
     knowledge.add_argument("--review", help="knowledge review JSON")
     knowledge.add_argument("--older-than-days", type=int)
     kb = commands.add_parser("kb")
-    kb.add_argument("action", choices=["query", "merge", "writeback", "validate", "prune", "propose"])
+    kb.add_argument("action", choices=["query", "merge", "writeback", "validate", "prune", "propose", "map-check"])
     kb.add_argument("--case")
     kb.add_argument("--run")
     kb.add_argument("--review", help="knowledge review JSON")
@@ -298,6 +298,8 @@ def parser():
             cmd.add_argument("--strategy", default="")
             cmd.add_argument("--seconds", type=float, default=0)
             cmd.add_argument("--outcome", choices=["resolved", "unresolved"], default="unresolved")
+        if name == "repair":
+            cmd.add_argument("--new-cycle", action="store_true", help="Start a new repair cycle with new diagnostic evidence")
         if name == "run-batch":
             cmd.add_argument("--cases", nargs="+", required=True)
             cmd.add_argument("--headed", action="store_true", help="Run this batch with a visible browser")
@@ -454,7 +456,7 @@ def dispatch(args, path, m):
             return runtime.abandon_batch(base, m, args.evidence)
         return runtime.consume_batch(base, m)
     if cmd == "repair":
-        return runtime.repair(base, m, args.case, args.evidence)
+        return runtime.repair(base, m, args.case, args.evidence, new_cycle=args.new_cycle)
     if cmd == "classify":
         require(not m.get("active_batch"), "Recover the active batch first")
         require(inside(base, args.evidence).is_file(), "Classification requires evidence")
@@ -627,6 +629,14 @@ def execute(args):
             return knowledge.merge(args.source_dir, args.run_id)
         if args.action == 'validate': return knowledge.validate()
         if args.action == 'prune': return knowledge.prune(args.stale_after_days, args.candidate_after_days)
+        if args.action == 'map-check':
+            require(args.run and args.file, 'kb map-check requires --run and --file')
+            from .feature_maps import record
+            with locked_run(args.run) as (path, manifest):
+                require(not manifest.get('active_batch'), 'Wait for the active batch before recording a map check')
+                result = record(path.parent, manifest, read_json(args.file))
+                save(path, manifest)
+                return result
         if args.action == 'propose':
             require(args.run and args.file, 'kb propose requires --run and --file')
             from .knowledge_review import propose
@@ -652,31 +662,7 @@ def execute(args):
             run_path = max(matches, key=lambda item: item.stat().st_mtime)
         manifest = read_json(run_path)
         require(args.case in manifest.get('cases', {}), 'Case not found in run')
-        case = manifest['cases'][args.case]
-        spec_path = run_path.parent / case.get('case_spec', '')
-        spec = read_yaml(spec_path) if spec_path.is_file() else {}
-        source = read_json(run_path.parent / case['source']) if case.get('source') and (run_path.parent / case['source']).is_file() else {}
-        from .retrieval import select, resolve_page, match_features
-        text = ' '.join(str(x or '') for x in (case.get('title'), case.get('module'), spec.get('intent'), source.get('title'), source.get('expected')))
-        text += ' ' + ' '.join(str(x) for x in (source.get('steps') or []))
-        features = match_features(text, (manifest.get('config', {}).get('environment') or {}).get('id'), spec.get('start_page'))
-        refs = [ref for row in features if row['adopted'] for ref in row['knowledge_refs']]
-        page = spec.get('start_page') or resolve_page(text)
-        if not page and not refs:
-            from .knowledge import local_matches
-            return {'selected': [], 'run_local': local_matches(run_path.parent, spec, text), 'discarded': [],
-                    'max_tokens': args.max_tokens, 'used_tokens': 0, 'truncated': False}
-        query = {'page': page, 'frame': spec.get('frame'), 'version': spec.get('version'), 'title': case.get('title'),
-                 'module': case.get('module'), 'intent': spec.get('intent'), 'text': text, 'feature_ids': refs}
-        result = select(query, budget=args.max_tokens)
-        selected_ids = {row['id'] for row in result['selected']}
-        for row in features:
-            row['loaded_refs'] = [ref for ref in row['knowledge_refs'] if ref in selected_ids]
-        result['features'] = features
-        from .knowledge import local_matches
-        local = local_matches(run_path.parent, spec, text)
-        result['run_local'] = local
-        return result
+        return knowledge.query_case(run_path.parent, manifest, args.case, budget=args.max_tokens)
     if args.command == 'knowledge' and args.action == 'merge':
         from .knowledge import merge
         require(args.source_dir and args.run_id, 'knowledge merge requires --from DIR --run-id RUN_ID')

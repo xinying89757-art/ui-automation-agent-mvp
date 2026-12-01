@@ -82,7 +82,7 @@ clicks; frame_hint applies only to later caller actions. Scope with `--frame '#b
   once. Only a failure at the assertion value after that repaired run is a suspected defect.
   Do not reinterpret an assertion value mismatch as a locator miss. Other locator/timing/
   generation failures may use `repair` after saved diagnosis and successful cleanup, at most
-  two repair rounds. Re-register changed scripts and restart the success count.
+  two repair rounds per cycle. With new diagnostic evidence, use repair --new-cycle for a new bounded cycle; retain previous attempts. Re-register changed scripts and restart the success count.
 - Never edit framework code (scripts/uia_core, support/*.mjs|ts, schemas, skills) during a
   tester's run, even when a gate looks wrong. Keep the case at its current classification,
   add a `review` item named 流程缺陷 with the evidence, and finish the other cases.

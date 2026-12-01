@@ -88,6 +88,9 @@ def match_features(text, environment=None, page=None):
         conflict |= bool(page and 'article' in str(page).casefold() and item.get('area') == '产品')
         rows.append({'id': ident, 'matched_terms': hits, 'applicable': not conflict,
                      'knowledge_refs': item.get('knowledge_refs', [])})
+        for key in ('map_file', 'status'):
+            if key in item:
+                rows[-1][key] = item[key]
     applicable = [row for row in rows if row['applicable']]
     for row in rows:
         row['adopted'] = len(rows) == 1 and len(applicable) == 1 and row is applicable[0]

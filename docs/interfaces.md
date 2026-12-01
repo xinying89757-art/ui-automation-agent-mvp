@@ -225,6 +225,7 @@ python3 scripts/uia.py wait --run REQ-001
 python3 scripts/uia.py preconditions --run REQ-001
 python3 scripts/uia.py next --run REQ-001
 python3 scripts/uia.py repair --run REQ-001 --case TC-01 --evidence evidence/diagnosis.json
+python3 scripts/uia.py repair --run REQ-001 --case TC-01 --evidence evidence/new-diagnosis.json --new-cycle
 python3 scripts/uia.py recover --run REQ-001
 python3 scripts/uia.py recover --run REQ-001 --abandon --evidence evidence/interruption.json
 python3 scripts/uia.py resolve-fixture --run REQ-001 --fixture products --evidence evidence/cleanup.json
@@ -351,3 +352,5 @@ review.json 包含复现、原始期望、实际失败、证据和受限脱敏�
 ```
 
 [完整协议及 schema](remote-checks.md)。限定用例的 go 正常完成后台保存、FAQ 准备和时序检查；公开前台不可达不挂起 defer_public 用例。交接文件为 `runs/<id>/remote-checks/{request.json,check.mjs}`，外部只需 Node 18+。回执保留 pass/fail/still-cached/unreachable 四类，严格绑定请求文件字节哈希、批次和版本；远程通过仍需本机恢复成功。等待远程的准备快照不发送到外部；最终回执会自动恢复，到期/取消可显式 restore，或通过 go 续跑处理到期恢复。
+
+新修复轮次的诊断 JSON 包含 case_id、batch_id、observation、change 和 evidence（运行内证据文件路径列表）。轮次只适用于已清理的自动化失败，证据与关联批次保存在运行历史。

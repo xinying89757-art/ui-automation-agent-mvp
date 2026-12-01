@@ -33,6 +33,36 @@ class FeatureMapTests(unittest.TestCase):
         self.assertTrue(all(not x['adopted'] for x in retrieval.match_features('FAQ nofollow', 'production')))
         self.assertEqual(retrieval.match_features('没有相关功能', 'production'), [])
 
+    def test_run_and_query_share_feature_and_spec_references(self):
+        base = self.root / 'run'
+        base.mkdir()
+        common.atomic_write(base / 'source.json', {'title': 'nofollow', 'steps': ['保存']})
+        common.atomic_write(base / 'spec.yaml', {'start_page': 'content-admin', 'route': ['other'],
+                             'steps': [], 'assertions': []}, as_yaml=True)
+        items = [
+            {'id': ident, 'page': page, 'frame': '', 'version': '*', 'status': 'stable',
+             'route': '', 'tags': [], 'summary': ident, 'path': ident + '.yaml'}
+            for ident, page in [('entry.product', 'product'), ('entry.other', 'content-admin')]]
+        for item in items:
+            common.atomic_write(self.root / item['path'], {'id': item['id']}, as_yaml=True)
+        manifest = {'run_id': 'R', 'config': {'environment': {'id': 'production'}},
+                    'cases': {'C': {'source': 'source.json', 'case_spec': 'spec.yaml', 'title': 'nofollow'}}}
+        with patch.object(knowledge, 'load_index', return_value=items):
+            direct = knowledge.query_case(base, manifest, 'C')
+            run = knowledge.match_run(base, manifest)
+        self.assertEqual({x['id'] for x in direct['selected']}, {'entry.product', 'entry.other'})
+        self.assertEqual(set(run['matched']['C']), {x['id'] for x in direct['selected']})
+        self.assertEqual(run['features']['C'][0]['loaded_refs'], ['entry.product'])
+
+    def test_expected_behavior_and_action_both_supply_features(self):
+        base = self.root / 'run'
+        base.mkdir()
+        common.atomic_write(base / 'source.json', {'title': '导入', 'steps': ['FAQ'], 'expected': ['nofollow 状态']})
+        manifest = {'config': {'environment': {'id': 'production'}},
+                    'cases': {'C': {'source': 'source.json', 'title': '导入'}}}
+        rows = knowledge.query_case(base, manifest, 'C')['features']
+        self.assertEqual({r['id'] for r in rows if r['adopted']}, {'faq', 'link'})
+
     def test_feature_references_respect_status_and_budget(self):
         item = {'id': 'entry.product', 'page': 'product', 'frame': '', 'version': '*',
                 'status': 'stable', 'route': '', 'tags': [], 'summary': '产品',

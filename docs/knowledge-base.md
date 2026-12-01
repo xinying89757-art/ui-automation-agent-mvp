@@ -36,3 +36,36 @@ The fixed pipeline reports `re_explored_known_pages`; any positive count is surf
 `feature-map.yaml` maps feature names and aliases to scoped existing knowledge IDs. `go` and `kb query` match the case title, module and steps before retrieval. A unique match in the stated environment supplies navigation hints and prioritizes its referenced entries; conflicting or ambiguous matches remain candidates. Confirmed case specifications and business assertions remain authoritative. `knowledge-match.json` records feature candidates and loaded references, and batches retain the matching snapshot.
 
 Feature candidates use `kb propose` with `kind: feature`, the stable feature ID, scope, verified references and execution evidence. The existing report review and `kb writeback --review` publish approved entries.
+
+### Independent feature map check
+
+The pilot map is [editing a saved product link](../knowledge/features/product_saved_link.md).
+Its index row points to a Markdown file through `map_file`. A draft can guide an
+independent check, with evidence captured in the selected run. Its status is a
+record of the check and approval. The existing search and execution rules still
+use their case and environment gates.
+
+Give a fresh operator the map, its two linked entries and access to the configured
+test environment. Start the timer at the authenticated content-management page.
+Use an owned temporary product and save a short, redacted observation for each F
+step under the run's `evidence/` directory. Include cleanup confirmation. Record
+both completed and blocked checks through:
+
+```bash
+python3 scripts/uia.py kb map-check --run RUN --file CHECK.json
+```
+
+Provide `feature_id`, the SHA-256 of the map bytes as `map_sha256`,
+`duration_ms`, `exploration_ms`, `human_prompts`, `independent_operator`,
+`cleanup_verified`, and `steps`. Each step has `id` (such as `F1`),
+`outcome` (`passed` or `blocked`) and a run-relative `evidence` file.
+Provide `blocker` when a check could not complete. All map steps, verified
+cleanup, an independent operator, zero prompts and at most ten minutes make
+the receipt eligible for review.
+
+For a successful check, submit a `kind: feature` candidate with the same ID,
+its full proposed index entry in `after` with `status: verified`, and the
+recorded receipt path in the candidate's `evidence` list. The tool fills in
+`verification` and checks the map and all step evidence. Approve from the
+existing report and use `kb writeback --review` to publish. The draft map
+remains available for inspection before approval.

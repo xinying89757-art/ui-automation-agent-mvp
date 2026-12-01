@@ -254,22 +254,23 @@ def validate():
     feature_doc = catalog('feature-map.yaml')
     if feature_doc:
         import yaml
+        from .feature_maps import validate_entry
         tree = yaml.compose((_root() / 'feature-map.yaml').read_text(encoding='utf-8'))
-        for key, value in tree.value:
-            if key.value == 'features' and isinstance(value, yaml.MappingNode):
-                names = [node.value for node, _ in value.value]
-                if len(names) != len(set(names)): errors.append('duplicate feature id')
-        features = feature_doc.get('features')
-        if feature_doc.get('schema_version') != 'uia-feature-map.v1' or not isinstance(features, dict):
+        features = feature_doc.get('features') if isinstance(feature_doc, dict) else None
+        if not isinstance(features, dict) or feature_doc.get('schema_version') != 'uia-feature-map.v1':
             errors.append('invalid feature map')
         else:
+            for key, value in tree.value:
+                if key.value == 'features' and isinstance(value, yaml.MappingNode):
+                    names = [node.value for node, _ in value.value if isinstance(node, yaml.ScalarNode)]
+                    if len(names) != len(set(names)):
+                        errors.append('duplicate feature id')
             ids = {row.get('id') for row in load_index()}
             for ident, feature in features.items():
-                if not isinstance(feature, dict) or not feature.get('name') or not isinstance(feature.get('aliases'), list) or not isinstance(feature.get('knowledge_refs'), list):
-                    errors.append('invalid feature: ' + ident)
-                    continue
-                for ref in feature['knowledge_refs']:
-                    if ref not in ids: errors.append('missing feature knowledge reference: ' + str(ref))
+                try:
+                    validate_entry(_root(), feature, ids)
+                except common.UiaError as exc:
+                    errors.append(f'invalid feature {ident}: {exc}')
     try: safe_tree(patterns)
     except Exception: errors.append('patterns contain unsafe metadata')
     schema_path = common.ROOT / 'schemas/knowledge-index.schema.json'
@@ -390,54 +391,68 @@ def local_matches(base, spec, text):
                              'path': str(path.relative_to(base)), 'knowledge': value})
     return rows
 
+def query_case(base, m, cid, budget=None):
+    from .retrieval import select, resolve_page, match_features
+    case = m['cases'][cid]
+    source = read_json(base / case['source']) if case.get('source') and (base / case['source']).is_file() else {}
+    spec_path = base / case.get('case_spec', '')
+    spec = read_yaml(spec_path) if spec_path.is_file() else {}
+    text = ' '.join(str(x or '') for x in (case.get('title'), case.get('module'), spec.get('intent'), spec.get('feature'), source.get('title')))
+    text += ' ' + ' '.join(str(x) for x in (source.get('steps') or []))
+    explicit_page = spec.get('start_page') or case.get('page')
+    features = match_features(text, (m.get('config', {}).get('environment') or {}).get('id'), explicit_page)
+    expected = source.get('expected') or []
+    expectation_text = ' '.join(str(value) for value in expected) if isinstance(expected, list) else str(expected)
+    expected_features = match_features(expectation_text, (m.get('config', {}).get('environment') or {}).get('id'), explicit_page)
+    existing_ids = {row['id'] for row in features}
+    features.extend(row for row in expected_features if row['id'] not in existing_ids)
+    feature_refs = list(dict.fromkeys(ref for row in features if row['adopted'] for ref in row['knowledge_refs']))
+    article_markdown = '文章' in text and 'markdown' in text.casefold()
+    if article_markdown and not explicit_page:
+        explicit_page = 'article-editor-markdown-import'
+    page = explicit_page or resolve_page(text)
+    targets = list(dict.fromkeys([str(row.get('target')) for row in spec.get('steps', [])
+                                  if isinstance(row, dict) and row.get('target')]
+                                 + [str(check.get('target')) for assertion in spec.get('assertions', [])
+                                    for check in assertion.get('checks', []) if isinstance(check, dict) and check.get('target')]))
+    frame = spec.get('frame') or case.get('frame')
+    # Page/frame are hard filters only. Direct spec references are retained even if their
+    # labels do not overlap the natural language query; all other rows need positive BM25.
+    index_ids = {row.get('id') for row in load_index()}
+    direct_ids = set()
+    def route_refs(value):
+        if isinstance(value, str):
+            return [value]
+        if isinstance(value, dict):
+            return [name for child in value.values() for name in route_refs(child)]
+        if isinstance(value, list):
+            return [name for child in value for name in route_refs(child)]
+        return []
+    refs = [spec.get('start_page'), *route_refs(spec.get('route')), *targets]
+    for ref in refs:
+        if not isinstance(ref, str) or not ref:
+            continue
+        candidates = {ref, 'page.' + ref, 'entry.' + ref, 'target.' + ref}
+        direct_ids.update(candidate for candidate in candidates if candidate in index_ids)
+    retrieval = select({'page': page, 'frame': frame, 'route': spec.get('route'),
+                        'title': case.get('title'), 'module': case.get('module'),
+                        'intent': spec.get('intent'), 'feature': spec.get('feature'),
+                        'targets': targets, 'direct_ids': sorted(direct_ids), 'feature_ids': feature_refs, 'text': text}, budget=budget) if page or feature_refs else {'selected': [], 'discarded': [], 'max_tokens': budget, 'used_tokens': 0, 'truncated': False}
+    selected = {item['id']: item for item in retrieval['selected']}
+    for row in features:
+        row['loaded_refs'] = [ref for ref in row['knowledge_refs'] if ref in selected]
+    retrieval['features'] = features
+    retrieval['run_local'] = local_matches(base, spec, text)
+    return retrieval
+
+
 def match_run(base, m):
     """Select per-case resources through the replaceable index retrieval interface."""
-    from .retrieval import select, resolve_page, match_features
     output = {'matched': {}, 'unmatched_cases': [], 'discarded': {}, 'budgets': {}, 'features': {}}
-    for cid, case in m.get('cases', {}).items():
-        source = read_json(base / case['source']) if case.get('source') and (base / case['source']).is_file() else {}
-        spec_path = base / case.get('case_spec', '')
-        spec = read_yaml(spec_path) if spec_path.is_file() else {}
-        text = ' '.join(str(x or '') for x in (case.get('title'), case.get('module'), spec.get('intent'), spec.get('feature'), source.get('title')))
-        text += ' ' + ' '.join(str(x) for x in (source.get('steps') or []))
-        explicit_page = spec.get('start_page') or case.get('page')
-        features = match_features(text, (m.get('config', {}).get('environment') or {}).get('id'), explicit_page)
-        refs = [ref for row in features if row['adopted'] for ref in row['knowledge_refs']]
-        output['features'][cid] = features
-        page = explicit_page or resolve_page(text)
-        targets = list(dict.fromkeys([str(row.get('target')) for row in spec.get('steps', [])
-                                      if isinstance(row, dict) and row.get('target')]
-                                     + [str(check.get('target')) for assertion in spec.get('assertions', [])
-                                        for check in assertion.get('checks', []) if isinstance(check, dict) and check.get('target')]))
-        frame = spec.get('frame') or case.get('frame')
-        # Page/frame are hard filters only. Direct spec references are retained even if their
-        # labels do not overlap the natural language query; all other rows need positive BM25.
-        index_ids = {row.get('id') for row in load_index()}
-        direct_ids = set()
-        def route_refs(value):
-            if isinstance(value, str):
-                return [value]
-            if isinstance(value, dict):
-                return [name for child in value.values() for name in route_refs(child)]
-            if isinstance(value, list):
-                return [name for child in value for name in route_refs(child)]
-            return []
-        refs = [spec.get('start_page'), *route_refs(spec.get('route')), *targets]
-        for ref in refs:
-            if not isinstance(ref, str) or not ref:
-                continue
-            candidates = {ref, 'page.' + ref, 'entry.' + ref, 'target.' + ref}
-            direct_ids.update(candidate for candidate in candidates if candidate in index_ids)
-        retrieval = select({'page': page, 'frame': frame, 'route': spec.get('route'),
-                            'title': case.get('title'), 'module': case.get('module'),
-                            'intent': spec.get('intent'), 'feature': spec.get('feature'),
-                            'targets': targets, 'direct_ids': sorted(direct_ids), 'feature_ids': refs, 'text': text}) if page or refs else {'selected': [], 'discarded': [], 'max_tokens': None, 'used_tokens': 0, 'truncated': False}
-        selected = {item['id']: item for item in retrieval['selected']}
-        for row in features:
-            row['loaded_refs'] = [ref for ref in row['knowledge_refs'] if ref in selected]
-        for item in local_matches(base, spec, text):
-            selected[item['id']] = item
-
+    for cid in m.get('cases', {}):
+        retrieval = query_case(base, m, cid)
+        output['features'][cid] = retrieval['features']
+        selected = {item['id']: item for item in retrieval['selected'] + retrieval['run_local']}
         if selected:
             output['matched'][cid] = selected
         else:

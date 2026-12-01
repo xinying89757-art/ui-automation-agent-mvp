@@ -638,7 +638,7 @@ def abandon_batch(base, m, evidence):
     return {"batch_id": batch["id"], "next": "next", "cleanup_verification_required": True}
 
 
-def repair(base, m, cid, evidence):
+def repair(base, m, cid, evidence, new_cycle=False):
     c = m["cases"][cid]
     latest = c.get("attempts", [])[-1] if c.get("attempts") else None
     reclassified = c.get("result") == "automation_failure" and c.get("classification", {}).get("evidence")
@@ -646,8 +646,37 @@ def repair(base, m, cid, evidence):
             inside(base, c["classification"]["evidence"]).is_file()), "Only automation failures enter repair")
     require(c["attempts"][-1].get("cleanup_verified") or c["attempts"][-1].get("setup_started", True) is False or c.get("cleanup_recovery", {}).get("batch_id") == c["attempts"][-1]["batch_id"],
             "Restore the fixture before a repair rerun")
-    require(c["repair_rounds"] < m["config"]["execution"]["repair_rounds"], "Repair budget exhausted")
     require(inside(base, evidence).is_file(), "Repair needs a saved diagnosis")
+    if new_cycle:
+        require(c.get('result') == 'automation_failure', 'Only an automation failure may start a new cycle')
+        require(m['config']['execution']['repair_rounds'] > 0, 'Repair cycles are disabled')
+        from .workflow import fixture_blocked
+        require(not fixture_blocked(m, c), "Fixture requires verified recovery")
+        proof = read_json(inside(base, evidence))
+        require(isinstance(proof, dict), "New cycle diagnosis must be a JSON object")
+        require(proof.get('case_id') == cid and proof.get('batch_id') == latest.get('batch_id'), "Diagnosis must identify this case and its latest failed batch")
+        for field in ('observation', 'change'):
+            require(isinstance(proof.get(field), str) and proof[field].strip(), "Diagnosis requires " + field)
+        references = proof.get('evidence')
+        require(isinstance(references, list) and references, "Diagnosis requires evidence references")
+        for reference in references:
+            require(isinstance(reference, str) and inside(base, reference).is_file(), "Diagnosis evidence is missing")
+        evidence_hash = file_hash(inside(base, evidence))
+        cycles = c.setdefault('repair_cycles', [])
+        require(not any(row.get('evidence_sha256') == evidence_hash for row in cycles), "Diagnosis has already started a repair cycle")
+        reference_hashes = {ref: file_hash(inside(base, ref)) for ref in references}
+        previous_hashes = {value for row in cycles for value in (row.get('evidence_refs') or {}).values()}
+        require(not previous_hashes or any(value not in previous_hashes for value in reference_hashes.values()),
+                'New cycle requires new supporting evidence')
+
+        if not cycles:
+            cycles.append({'cycle': 1, 'rounds': c['repair_rounds'], 'legacy': True})
+        else:
+            cycles[-1]['rounds'] = c['repair_rounds']
+        cycles.append({'cycle': len(cycles) + 1, 'rounds': 0, 'started_at': now(),
+                       'evidence': evidence, 'evidence_sha256': evidence_hash, 'evidence_refs': reference_hashes, 'batch_id': latest['batch_id']})
+        c['repair_rounds'] = 0
+    require(c["repair_rounds"] < m["config"]["execution"]["repair_rounds"], "Repair budget exhausted")
     registration = c.get("registration") or {}
     if registration.get("script"):
         script = Path(registration["script"])
@@ -662,6 +691,8 @@ def repair(base, m, cid, evidence):
             if snapshot.is_file():
                 c["repair_baseline_script"] = str(snapshot.relative_to(base))
     c["repair_rounds"] += 1
+    if c.get("repair_cycles"):
+        c["repair_cycles"][-1]["rounds"] = c["repair_rounds"]
     c.update(stage="discovery", work_status="pending", pass_streak=0, result=None, stability="unstable")
     event(m, "repair_started", case_id=cid, round=c["repair_rounds"], evidence=evidence)
     return {"case_id": cid, "repair_round": c["repair_rounds"], "next": "generate_and_register"}

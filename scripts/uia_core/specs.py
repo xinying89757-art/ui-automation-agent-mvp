@@ -811,6 +811,7 @@ def register_script(base, m, cid, script_path):
     """Register a final template/AI spec; coverage and lifecycle declarations are derived."""
     require(not m.get('active_batch'), 'Cannot register during an active batch')
     case = m['cases'][cid]
+    require(case.get('result') not in {'automation_failure', 'business_failure', 'save_not_persisted', 'product_confirmation', 'environment_blocked'}, 'Resolve the failed case through its repair or blocker workflow before registration')
     spec = read_yaml(spec_path(base, case))
     result = lint(base, m, [cid])
     require(not result['errors'] and not result['cases'][cid]['errors'], 'case-spec lint failed', result)
@@ -824,6 +825,13 @@ def register_script(base, m, cid, script_path):
     require(script.suffix == '.ts' and script.is_file(), 'Final spec must be a TypeScript file under runner/tests')
     relative = str(script.relative_to((base / 'runner').resolve()))
     body = script.read_text()
+    baseline = case.get('repair_baseline_script')
+    if baseline:
+        from .metrics import assertion_signature
+        baseline_file = inside(base, baseline)
+        require(baseline_file.is_file(), 'Repair baseline script is missing')
+        require(assertion_signature(baseline_file) == assertion_signature(script),
+                'Repair changed business assertions; review is required')
     locator_problems = locator_errors(body, pages) + entry_route_locator_errors(body, spec, pages, base)
     require(not locator_problems, 'Final spec locator lint failed', locator_problems)
     require('TODO explore:' not in body and 'UIA_EXPLORATION_REQUIRED' not in body, 'Resolve exploration TODO before registration')

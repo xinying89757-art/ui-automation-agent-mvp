@@ -1,6 +1,6 @@
 import { test, expect, businessAssertion } from '../../support/fixtures.js';
 import { waitForSavedLinkPanel } from '../../flows/link-panel-readiness.mjs';
-import { openNewProduct, fillProductName, editorFrame, openPanel, selectLink, saveProduct, reopenOwnedProduct } from './product-link-helpers.js';
+import { openNewProduct, fillProductName, editorFrame, openPanel, selectLink, saveLinkPanel, enterDescription, saveProduct, reopenOwnedProduct } from './product-link-helpers.js';
 
 test('[RQ-1bc401d74b26-03] 创建并重新打开产品中的链接', async ({ caseContext }) => {
   const name=caseContext.ownerMarker;
@@ -34,7 +34,7 @@ test('[RQ-1bc401d74b26-03] 创建并重新打开产品中的链接', async ({ ca
   // @step S7
   await businessAssertion('A1',async observe=>{observe(firstAddress);observe(initialChecked,1);expect(firstAddress).toBe('https://example.com/');});
   // @step S8
-  await editor.getByRole('button',{name:'保存',exact:true}).click();
+  await saveLinkPanel(editor);
   // @step S9
   link=editor.locator('[contenteditable="true"] a').filter({hasText:'https://example.com/'});
   await link.waitFor({state:'attached',timeout:10000});

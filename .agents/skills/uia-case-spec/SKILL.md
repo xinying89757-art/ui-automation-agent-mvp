@@ -37,6 +37,13 @@ For save-in-progress transitions, the initial click may precede a disabled asser
 Assertions have A-number, after S-number, exact imported expectation cell/line in excel,
 and nonempty checks. Preserve numbering, punctuation, all business clauses and blank
 negative inputs. Never replace public-file expectations with editor-value assertions.
+
+For a critical assertion, declare the observations needed to understand the result in its
+optional `proof` list. Each item has a stable `id`, readable `label` and the actual
+observation `source`; use `equals` only when an existing approved expectation supports
+that exact value. Keep the original checks and reviewed business expectations. See
+`docs/interfaces.md` for the evidence contract and historical compatibility.
+
 Absent/ambiguous expectations become questions in the HTML review. Locator
 and data preparation gaps use known routes/fixtures and bounded exploration first.
 Before authoring code, map the source steps and approved method to the spec. Verify key actions and the exact object, and record the agreed pass condition against the original expectation.

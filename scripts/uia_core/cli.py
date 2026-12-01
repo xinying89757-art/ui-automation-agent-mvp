@@ -85,6 +85,15 @@ class JsonParser(argparse.ArgumentParser):
 def parser():
     p = JsonParser(description="Local UI automation workflow; commands emit JSON")
     commands = p.add_subparsers(dest="command", required=True)
+    restore_preflight = commands.add_parser('restore-preflight-results', help='Restore recorded outcomes overwritten by an older preflight failure')
+    restore_preflight.add_argument('--run', required=True)
+    proof_video = commands.add_parser('proof-video', help='Publish a manually inspected proof clip')
+    proof_video.add_argument('--run', required=True)
+    proof_video.add_argument('--case', required=True)
+    proof_video.add_argument('--batch', required=True)
+    proof_video.add_argument('--assertion', required=True)
+    proof_video.add_argument('--clip', default='')
+    proof_video.add_argument('--sha256', required=True, help='Hash of the clip after visual inspection')
     review = commands.add_parser("review-page", help="Render and receive the human review workbench")
     review.add_argument("action", choices=["render", "serve", "ingest", "ingest-prototype", "validate-plan", "apply-entry", "bind-case"])
     review.add_argument("--run", required=True)
@@ -324,6 +333,12 @@ def parser():
 def dispatch(args, path, m):
     base = path.parent
     cmd = args.command
+    if cmd == 'restore-preflight-results':
+        from .environment_gate import restore_preflight_results
+        return restore_preflight_results(m)
+    if cmd == 'proof-video':
+        from .proof_video import publish
+        return publish(base, m, args.case, args.batch, args.assertion, args.sha256, args.clip)
     if workflow.historical_intent_run(base, m):
         require(cmd in {'next', 'validate'}, '历史 Intent 运行仅供查看，请使用原始项目版本复跑')
         if cmd == 'next':

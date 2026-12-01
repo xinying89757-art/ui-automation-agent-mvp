@@ -213,7 +213,10 @@ def calculate(base, m, final_report_at=None):
         return ordered[index]
     from .failures import class_shares
     classes = class_shares(cases)
-    executed_cases = [case for case in cases if any(attempt.get("executed") for attempt in case.get("attempts", []))]
+    executed_cases = [case for case in cases if any(
+        attempt.get('executed') and ('version' not in case or case.get('version') is not None and
+                                     attempt.get('version') == case.get('version'))
+        for attempt in case.get('attempts', []))]
     passed_cases = [case for case in executed_cases if case.get("result") == "passed"]
     interventions = (sum(x.get("kind") == "checklist_answer" for x in m.get("interaction_events", []))
                      + sum(x.get("kind") == "mid_run_question" for x in m.get("interaction_events", []))

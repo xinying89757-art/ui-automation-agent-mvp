@@ -27,7 +27,7 @@ def assert_private_credentials(cfg):
 
 
 def block_run(m, error):
-    """Mark every case environment-blocked and record the redacted reason."""
+    """Record a preflight failure without overwriting completed attempts."""
     reason = scrub_text(str(error), m.get("config"))[:500]
     details = error.details if isinstance(getattr(error, "details", None), dict) else {}
     code = details.get("code")
@@ -36,6 +36,8 @@ def block_run(m, error):
     m["preflight"] = {**(m.get("preflight") or {}), "status": "blocked", "checked_at": now(),
                       "errors": [reason], "failure_class": "environment"}
     for case in m.get("cases", {}).values():
+        if case.get('attempts'):
+            continue
         case.update(result="environment_blocked", stage="finished", work_status="finished",
                     pass_streak=0, stability="not_run" if not case.get("attempts") else "unstable",
                     failure_class="environment",
@@ -44,6 +46,28 @@ def block_run(m, error):
     m.setdefault("history", [])
     event(m, "environment_blocked", reason=reason, code=code)
     return {"status": "blocked", "failure_class": "environment", "reason": reason, "code": code}
+
+
+def restore_preflight_results(m):
+    """Restore outcomes overwritten by the older preflight handler, without creating attempts."""
+    from .reports import recorded_outcomes
+    preflight = m.get('preflight') or {}
+    require(preflight.get('status') == 'blocked' and preflight.get('errors'), 'No recorded blocked preflight')
+    reason = preflight['errors'][0]
+    projected = recorded_outcomes(m)
+    restored = []
+    for cid, case in m.get('cases', {}).items():
+        classification = case.get('classification') or {}
+        if not (case.get('attempts') and case.get('result') == 'environment_blocked'
+                and classification.get('reason') == reason and classification.get('failure_class') == 'environment'
+                and not classification.get('batch_id') and not classification.get('evidence')):
+            continue
+        recorded = projected['cases'][cid]
+        for key in ('result', 'stage', 'work_status', 'stability', 'pass_streak', 'classification', 'failure_class', 'version'):
+            case[key] = recorded.get(key)
+        restored.append(cid)
+    event(m, 'preflight_recorded_results_restored', cases=restored, reason=reason)
+    return {'restored': restored, 'preflight_status': preflight['status']}
 
 
 def enforce_editor(base, evidence_rel):

@@ -614,6 +614,10 @@ def refresh(base, m):
             if version != c["version"]:
                 reset_case(c, "code_or_dependency_changed", "execution")
                 c.update(version=version, work_status="runnable")
+            elif (c.get('result') == 'passed' and c.get('attempts') and
+                  not any(a.get('executed') and a.get('version') == version for a in c['attempts'])):
+                reset_case(c, 'recorded_pass_version_mismatch', 'execution')
+                c.update(version=version, work_status='runnable')
     release_resolved(m)
     reopen_unearned(m)
     park_cases_with_open_questions(m)

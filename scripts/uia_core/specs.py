@@ -213,7 +213,21 @@ def schema_errors(spec, source, env, data, pages, base=None, *, approved_expecta
     for assertion in spec['assertions']:
         if not isinstance(assertion, dict):
             errors.append('assertion must be a mapping'); continue
-        fail(set(assertion) == {'id', 'after', 'excel', 'checks'}, 'assertion needs id/after/excel/checks')
+        fail({'id', 'after', 'excel', 'checks'} <= set(assertion) and not set(assertion) - {'id', 'after', 'excel', 'checks', 'proof'}, 'assertion needs id/after/excel/checks and optional proof')
+        proof = assertion.get('proof')
+        if proof is not None:
+            fail(isinstance(proof, list) and bool(proof), 'proof must be a nonempty list')
+            ids = set()
+            for requirement in proof if isinstance(proof, list) else []:
+                if not isinstance(requirement, dict):
+                    errors.append('proof requirement must be a mapping'); continue
+                fail({'id', 'label', 'source'} <= set(requirement) and not set(requirement) - {'id', 'label', 'source', 'equals'}, 'proof requires id, label, source and optional equals')
+                key = requirement.get('id')
+                fail(isinstance(key, str) and bool(re.fullmatch(r'[a-z][a-z0-9_.-]{0,63}', key)) and key not in ids, 'proof id must be unique and stable')
+                ids.add(str(key))
+                fail(all(isinstance(requirement.get(k), str) and bool(requirement[k].strip()) and len(requirement[k]) <= 200 for k in ('label', 'source')), 'proof label and source must be nonempty text')
+                if 'equals' in requirement:
+                    fail(type(requirement['equals']) in (str, int, float, bool), 'proof equals must be a scalar')
         aid = assertion.get('id')
         fail(isinstance(aid, str) and bool(re.fullmatch(r'A[1-9]\d*', aid)) and aid not in assertion_ids, 'unique A-number required')
         assertion_ids.add(str(aid))

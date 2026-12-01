@@ -230,6 +230,19 @@
             "$ref": "#/$defs/check"
           },
           "minItems": 1
+        },
+        "proof": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["id", "label", "source"],
+            "properties": {
+              "id": {"type": "string", "pattern": "^[a-z][a-z0-9_.-]{0,63}$"},
+              "label": {"type": "string", "minLength": 1, "maxLength": 200},
+              "source": {"type": "string", "minLength": 1, "maxLength": 200},
+              "equals": {"type": ["string", "number", "boolean"]}
+            }
+          }
         }
       }
     },

@@ -354,3 +354,11 @@ review.json 包含复现、原始期望、实际失败、证据和受限脱敏�
 [完整协议及 schema](remote-checks.md)。限定用例的 go 正常完成后台保存、FAQ 准备和时序检查；公开前台不可达不挂起 defer_public 用例。交接文件为 `runs/<id>/remote-checks/{request.json,check.mjs}`，外部只需 Node 18+。回执保留 pass/fail/still-cached/unreachable 四类，严格绑定请求文件字节哈希、批次和版本；远程通过仍需本机恢复成功。等待远程的准备快照不发送到外部；最终回执会自动恢复，到期/取消可显式 restore，或通过 go 续跑处理到期恢复。
 
 新修复轮次的诊断 JSON 包含 case_id、batch_id、observation、change 和 evidence（运行内证据文件路径列表）。轮次只适用于已清理的自动化失败，证据与关联批次保存在运行历史。
+
+### 关键断言的证据
+
+`case-spec.v1` 的断言可声明 `proof` 数组。每项包含稳定的 `id`、给审阅者看的 `label` 和描述采集对象的 `source`，可选 `equals` 指定需要核对的实际值。执行脚本在同一次采集中使用 `observe(value, slot, {id, source})`，槽位为 0–7。规格和脚本均进入批次快照，报告依据该批次的规格核对每项的来源、值、缺失与重复。证据不满足时显示「证据不足，待复核」，不改写批次原判定。旧记录没有来源时显示未记录。声明的来源仍需结合实际操作和视频核对。
+
+`recordProofVideo(page, region, assertionId, action, clipId?)` 从已登录页面的指定区域采集关键操作。它将帧保留在内存，编码的视频暂存在本次运行的 `proof-video-quarantine`，不会自动展示。人工或 Agent 检查完整片段不含凭据、私人信息或无关页面后，使用 `uia.py proof-video --run RUN --case CASE --batch BATCH --assertion A1 --sha256 HASH [--clip ID]` 发布。命令核验批次、断言和视频字节哈希。报告只展示已发布且哈希仍一致的视频。录制失败不改变业务断言，未发布时报告显示未采集或未检查。仅录制专用测试数据，禁止把登录过程或账户页面放进录制区域。
+
+视频由操作区域的采样帧按每秒 4 帧编码，采样和页面操作的实际耗时可能导致回放速度与真实速度不同；它适合观察状态变化，不能作为精确计时依据。超过 120 帧、区域离开视口或录制失败时，跳过视频并保留诊断，业务操作和断言照常执行。

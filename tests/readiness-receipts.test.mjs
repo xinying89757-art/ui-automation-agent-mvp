@@ -36,7 +36,7 @@ test('readiness failures and wrong observed values produce distinct Playwright r
             return await waitForSavedLinkPanel(input, {timeoutMs: address ? 3000 : 300, pollMs: 20});
           });
           await businessAssertion('A1', async observe => {
-            observe(observed);
+            observe(observed, 0, {id: 'address', source: '重开链接面板'});
             expect(observed).toBe('https://example.test/');
           });
         });
@@ -59,7 +59,10 @@ test('readiness failures and wrong observed values produce distinct Playwright r
     assert.deepEqual(rows.blank.assertions, []);
     assert.equal(rows.wrong.result, 'business_failure');
     assert.equal(rows.wrong.failed_step, null);
-    assert.deepEqual(rows.wrong.assertions, [{id: 'A1', passed: false, observations: ['https://wrong.test/']}]);
+    assert.deepEqual(rows.wrong.assertions, [{id: 'A1', passed: false, observations: ['https://wrong.test/'],
+      proof_observations: [{id: 'address', source: '重开链接面板', value: 'https://wrong.test/'}]}]);
+    assert.deepEqual(rows.hydrated.assertions[0].proof_observations,
+      [{id: 'address', source: '重开链接面板', value: 'https://example.test/'}]);
   } finally {
     fs.rmSync(directory, {recursive: true, force: true});
   }

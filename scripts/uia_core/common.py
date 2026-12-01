@@ -301,10 +301,11 @@ def event(m, kind, **details):
 def summary(m):
     cases = list(m["cases"].values())
     counts = {result: sum(c.get("result") == result for c in cases) for result in sorted(RESULTS)}
-    attempted = sum(any(a.get("executed") and a.get("version") == c.get("version")
-                        for a in c.get("attempts", [])) for c in cases)
+    executed_cases = [c for c in cases if any(a.get("executed") and a.get("version") == c.get("version")
+                                              for a in c.get("attempts", []))]
+    attempted = len(executed_cases)
     stable = sum(c.get("stability") == "stable" for c in cases)
-    passed = counts["passed"]
+    passed = sum(c.get('result') == 'passed' for c in executed_cases)
     total = len(cases)
     return {"total": total, "finished": sum(c["work_status"] == "finished" for c in cases),
             "results": counts, "executed": attempted, "stable": stable,

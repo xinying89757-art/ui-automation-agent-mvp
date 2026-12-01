@@ -12,7 +12,7 @@ from openpyxl import Workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Alignment, Font, PatternFill
 
-from .common import atomic_write, elapsed, file_hash, inside, now, read_json, read_yaml, summary
+from .common import UiaError, atomic_write, elapsed, file_hash, inside, now, read_json, read_yaml, summary
 from .secrets import drop_unsafe_artifacts, scrub_text, unsafe_attachment
 from . import metrics as run_metrics
 
@@ -177,6 +177,44 @@ def recorded_script(base, attempt):
     return frozen.relative_to(base).as_posix() if frozen.is_file() else None
 
 
+def proof_batch_context(base, manifest, case_id, attempt):
+    """Show only evidence actually present in the matching batch snapshot."""
+    result = {'environment': '未记录', 'spec_snapshot_sha256': None, 'script_sha256': None, 'file_dependencies': []}
+    batch = next((row for row in manifest.get('batches', []) if row.get('id') == attempt.get('batch_id')), None)
+    if not batch or not batch.get('directory'):
+        return result
+    try:
+        directory = inside(base, batch['directory'])
+        config_path = directory / 'config.json'
+        if config_path.is_file():
+            environment = read_json(config_path).get('environment') or {}
+            result['environment'] = environment.get('id', '未记录') if isinstance(environment, dict) else '未记录'
+        cases_file = directory / 'snapshot/cases.json'
+        versions_file = directory / 'snapshot/versions.json'
+        if not (cases_file.is_file() and versions_file.is_file() and
+                file_hash(cases_file) == batch.get('cases_snapshot_sha256')):
+            return result
+        result['spec_snapshot_sha256'] = batch['cases_snapshot_sha256']
+        spec = read_json(cases_file).get(case_id, {}).get('spec', {})
+        versions = read_json(versions_file)
+        files = versions.get('files', {})
+        if versions.get('versions', {}).get(case_id) != attempt.get('version'):
+            return result
+        script = attempt.get('script') or ''
+        if script.startswith('runner/'):
+            relative = script[len('runner/'):]
+            snapshot = inside(directory / 'snapshot/files', relative)
+            if snapshot.is_file() and files.get(relative) == file_hash(snapshot):
+                result['script_sha256'] = files[relative]
+        for name in spec.get('file_dependencies', []):
+            snapshot = inside(directory / 'snapshot/files', name)
+            sha = file_hash(snapshot) if snapshot.is_file() else None
+            result['file_dependencies'].append({'path': name, 'sha256': sha if sha == files.get(name) else None})
+    except (OSError, ValueError, TypeError, KeyError, UiaError):
+        pass
+    return result
+
+
 def make_report(base, m, writeback=False, *, as_run=False):
     if writeback:
         raise ValueError("Knowledge writeback requires an explicit reviewed selection")
@@ -240,8 +278,35 @@ def make_report(base, m, writeback=False, *, as_run=False):
                         if entry.get('history'):
                             observed = entry['history'][-1]
                             item['remote_observation'] = {key: observed.get(key) for key in ('checked_at', 'http_status', 'conditions')}
+            gaps = list(attempt.get('assertion_evidence_errors', []))
+            if detail is None:
+                gaps.append('逐断言证据未记录')
+            else:
+                for item in detail:
+                    proof = item.get('proof')
+                    if proof is not None:
+                        gaps.extend(f"{item.get('id', '未知断言')}：{row['label']}（{row['status']}）"
+                                    for row in proof if row.get('status') != '已记录')
+                    elif item.get('status') == 'passed' and item.get('reviewed_methods') and not item.get('observations'):
+                        gaps.append(f"{item.get('id', '未知断言')}：实际观察值未记录")
+                    elif item.get('status') == 'passed' and item.get('reviewed_methods'):
+                        gaps.append(f"{item.get('id', '未知断言')}：观察值来源未记录，需核对采集对象")
+            videos = []
+            for video in attempt.get('proof_videos', []):
+                try:
+                    video_path = inside(base, video['path'])
+                    expected_parent = (Path(base) / 'proof-videos' / str(attempt.get('batch_id'))).resolve()
+                    if video_path.parent == expected_parent and video_path.is_file() and file_hash(video_path) == video.get('sha256'):
+                        videos.append(video)
+                except (KeyError, ValueError, OSError, UiaError):
+                    continue
             assertion_attempts.append({'batch_id': attempt.get('batch_id'), 'evidence': attempt.get('evidence'),
-                                       'assertions': detail, 'errors': attempt.get('assertion_evidence_errors', [])})
+                                       'version': attempt.get('version'), 'result': attempt.get('result'),
+                                       'batch_context': proof_batch_context(base, m, c['case_id'], attempt),
+                                       'redacted_screenshot': attempt.get('redacted_screenshot'),
+                                       'assertions': detail, 'errors': attempt.get('assertion_evidence_errors', []),
+                                       'proof_review': '待复核' if gaps else '已记录' if detail and any(row.get('proof') is not None for row in detail) else '未评估', 'proof_gaps': gaps,
+                                       'proof_videos': videos})
         records[-1]['assertion_attempts'] = assertion_attempts
         if text_request and c.get('source'):
             source_case = read_json(inside(base, c['source']))
@@ -356,8 +421,14 @@ def make_report(base, m, writeback=False, *, as_run=False):
     body = """<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>UI 自动化结果</title><style>body{font:15px system-ui;margin:32px;color:#193348;background:#f5f8fb}
 table{border-collapse:collapse;width:100%;background:white}th,td{padding:10px;text-align:left;border:1px solid #dbe4eb;vertical-align:top}
-th{background:#23415a;color:white}a{color:#0069a3}pre{white-space:pre-wrap}section{overflow:auto}input{padding:10px;min-width:260px;margin:12px 0}</style>
+th{background:#23415a;color:white}a{color:#0069a3}pre{white-space:pre-wrap}section{overflow:auto}input{padding:10px;min-width:260px;margin:12px 0}
+.proof-case,.proof-attempt{background:#fff;border:1px solid #dbe4eb;border-radius:10px;padding:14px;margin:10px 0}
+.proof-attempt{background:#f8fbff}.proof-case summary,.proof-attempt summary{cursor:pointer;font-weight:600}
+.proof-alert{color:#8b4e00;background:#fff4df;border-radius:6px;padding:10px}.proof-media{max-width:540px;width:100%;display:block;margin:8px 0}
+</style>
 <h1>UI 自动化结果</h1>"""
+    if as_run:
+        body += '<p class="proof-alert">历史报告按已记录的批次和人工更正展示；当前代码是否需要重跑以运行状态为准。</p>'
     body += ''.join('<h2>' + escape(b['title']) + '</h2><p>' + escape(b['text']).replace('\n', '<br>') + '</p>' for b in blocks)
     if text_request:
         body += '<h2>文字提测来源</h2><p>' + escape(text_request['title']) + '</p>'
@@ -399,7 +470,7 @@ th{background:#23415a;color:white}a{color:#0069a3}pre{white-space:pre-wrap}secti
             for step in check['steps']:
                 body += '<li>' + escape(step['id']) + ' · ' + ('通过' if step['outcome'] == 'passed' else '受阻') + ' · ' + link(step['evidence']) + '</li>'
             body += '</ul>'
-    body += '<h2>历史尝试与重分类</h2><ul>'
+    body += '<details><summary>历史尝试与重分类</summary><ul>'
     for row in records:
         for attempt in row.get('attempts') or []:
             decision = attempt_classification(row, attempt)
@@ -411,7 +482,7 @@ th{background:#23415a;color:white}a{color:#0069a3}pre{white-space:pre-wrap}secti
             if decision:
                 body += ' · 重分类 ' + escape(zh(decision['result']) if decision.get('result') else '结果未记录') + ' ' + escape(decision.get('reason'))
             body += '</li>'
-    body += '</ul>'
+    body += '</ul></details>'
     body += '<h2>逐断言证据</h2>'
     assertion_labels = {'passed': '通过', 'failed': '失败', 'not_run': '未执行',
                         'invalid': '验证不完整', 'remote_pending': '待远程验证'}
@@ -419,13 +490,31 @@ th{background:#23415a;color:white}a{color:#0069a3}pre{white-space:pre-wrap}secti
     for record in records:
         if not record['assertion_attempts']:
             continue
-        body += '<details><summary>' + escape(record['case_id']) + ' · ' + escape(record['title']) + '</summary>'
-        for attempt in reversed(record['assertion_attempts']):
-            body += '<p>' + escape(attempt['batch_id']) + ' · ' + link(attempt['evidence']) + '</p>'
+        body += '<details class="proof-case"><summary>' + escape(record['case_id']) + ' · ' + escape(record['title']) + '</summary>'
+        for index, attempt in enumerate(reversed(record['assertion_attempts'])):
+            body += '<details class="proof-attempt"' + (' open' if index == 0 else '') + '><summary>' + ('最新批次' if index == 0 else '历史批次') + ' · ' + escape(zh(attempt.get('result'))) + ' · ' + escape(attempt['batch_id'] or '未记录') + '</summary>'
+            metadata_html = '<details><summary>批次与版本</summary><p>' + escape(attempt['batch_id']) + ' · ' + link(attempt['evidence']) + '</p>'
+            metadata_html += '<p>用例版本：' + escape(attempt.get('version') or '未记录') + '</p>'
+            context = attempt['batch_context']
+            metadata_html += '<p>批次规格快照哈希：' + escape(context['spec_snapshot_sha256'] or '未记录') + '</p>'
+            metadata_html += '<p>环境：' + escape(context['environment']) + ' · 脚本哈希：' + escape(context['script_sha256'] or '未记录') + ' · 产品部署版本：未知</p>'
+            for dependency in context['file_dependencies']:
+                metadata_html += '<p>测试样本：' + escape(dependency['path']) + ' · ' + escape(dependency['sha256'] or '未记录') + '</p>'
+            metadata_html += '</details>'
+            if attempt.get('redacted_screenshot'):
+                body += '<p>脱敏截图：' + link(attempt['redacted_screenshot']) + '</p>'
+            if attempt['proof_gaps']:
+                body += '<p class="proof-alert"><strong>证据不足，待复核</strong> · ' + escape('；'.join(attempt['proof_gaps'])) + '</p>'
+            else:
+                body += '<p>证据状态：' + escape(attempt['proof_review']) + '</p>'
+            media_html = '<p>视频未采集或未完成检查</p>' if not attempt['proof_videos'] else ''
+            for video in attempt['proof_videos']:
+                src = escape(evidence_prefix + quote(video['path'], safe='/'))
+                media_html += '<p>' + escape(video['assertion_id']) + ' ' + escape(video.get('clip_id') or '') + ' · 关键操作视频</p><video class="proof-media" controls preload="metadata" src="' + src + '"></video>'
             for problem in attempt['errors']:
                 body += '<p>验证不完整 · ' + escape(problem) + '</p>'
             if attempt['assertions'] is None:
-                body += '<p>逐断言证据未记录</p>'
+                body += '<p>逐断言证据未记录</p>' + media_html + metadata_html + '</details>'
                 continue
             body += '<ol>'
             for item in attempt['assertions']:
@@ -434,13 +523,34 @@ th{background:#23415a;color:white}a{color:#0069a3}pre{white-space:pre-wrap}secti
                 observed = item.get('remote_observation') or item['observations']
                 checks = [' '.join(part for part in (check['target'], check['operation'], check.get('expected', '')) if part)
                           for check in item.get('spec_checks', [])]
+                proof = item.get('proof') or []
+                def proof_value(value):
+                    if value is None:
+                        return '未记录'
+                    if isinstance(value, bool):
+                        return '是' if value else '否'
+                    if isinstance(value, str) and value.startswith('{'):
+                        try:
+                            parsed = json.loads(value)
+                            if isinstance(parsed, dict):
+                                labels = {'heading': '标题', 'paragraph': '段落', 'list': '列表', 'table': '表格'}
+                                return '；'.join(f'{labels.get(k, k)}：{proof_value(v)}' for k, v in parsed.items())
+                        except (ValueError, TypeError):
+                            pass
+                    if isinstance(value, list):
+                        return '、'.join(proof_value(v) for v in value)
+                    return str(value)
+                proof_html = ''.join('<li>' + escape(row['label']) + '：<strong>' + escape(proof_value(row.get('value'))) +
+                    '</strong> · ' + escape(row['status']) + ' · 来源：' + escape(row.get('source') or '未记录') + '</li>'
+                    for row in proof)
+                observed_html = ('<ul>' + proof_html + '</ul>') if proof_html else '<p>本次观察　' + (escape(json.dumps(observed, ensure_ascii=False)) if observed else '未记录') + '</p>'
                 body += ('<li><strong>' + escape(item['id']) + ' · ' + escape(label) + '</strong>' +
                          '<p>' + ('审核答复补充的预期' if item.get('expectation_origin') == 'human_review' else '原始预期') +
                          '　' + escape(item['original_expectation']) + '</p>' +
                          '<p>审核验法　' + escape(methods) + '</p>' +
-                         ('<p>规格检查　' + escape('；'.join(checks)) + '</p>' if checks else '') +
-                         '<p>本次观察　' + (escape(json.dumps(observed, ensure_ascii=False)) if observed else '未记录') + '</p></li>')
-            body += '</ol>'
+                         observed_html +
+                         ('<details><summary>规格检查</summary><p>' + escape('；'.join(checks)) + '</p></details>' if checks else '') + '</li>')
+            body += '</ol>' + media_html + metadata_html + '</details>'
         body += '</details>'
     passes = m["config"]["execution"].get("stability_passes", 2)
     standard = "每日交付：同版本一次成功即可。" if passes == 1 else "夜间回归：同一版本独立运行两次成功。"

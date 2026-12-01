@@ -45,6 +45,8 @@ clicks; frame_hint applies only to later caller actions. Scope with `--frame '#b
   and baseline. Intentionally invalid data in negative cases must remain invalid.
 - Check the fixture against the mutation scope before registration. Use the owned product fixture for isolated product creation and cleanup. Use shared fixture IDs only for cases that depend on the same data baseline.
 - Record critical operations and readiness checks with `test.step('uia-step:<id>', callback)`. Verify the target is visible, can receive the intended action, and has finished loading data for the selected object as applicable. Keep readiness waits outside `businessAssertion`, then compare the observed values with the approved conditions.
+- For each declared proof item, capture the value with `observe(value, slot, {id, source})` in the relevant business assertion. The source must name the actual object and state observed. A missing or mismatched proof is reported for review and does not change the batch verdict.
+- When an approved trial calls for video, use `recordProofVideo` on the smallest relevant region after login. Inspect every candidate clip for scope, credentials and unrelated private content before publishing it with `uia.py proof-video`; see `docs/interfaces.md`. Missing video must not alter the business result.
 - Prefer semantic locators and observable waits. Use fresh unauthenticated contexts
   for visitor/password cases; never inherit an already-unlocked visitor session.
 - Parameterize public/admin URLs, proxy, credentials references and test data. Copy

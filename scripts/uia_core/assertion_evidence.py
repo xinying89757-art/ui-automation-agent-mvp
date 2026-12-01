@@ -52,6 +52,40 @@ def read_remote(path):
         return None
 
 
+def proof_evidence(assertion, receipts, cfg):
+    """Check explicitly declared evidence without changing the business verdict."""
+    requirements = assertion.get('proof')
+    if not requirements:
+        return None
+    captured = receipts[0].get('proof_observations', []) if len(receipts) == 1 else []
+    if not isinstance(captured, list):
+        captured = []
+    result = []
+    for requirement in requirements:
+        matches = [row for row in captured if isinstance(row, dict) and row.get('id') == requirement['id']]
+        row = matches[0] if len(matches) == 1 else {}
+        value = row.get('value')
+        value_valid = type(value) in (str, int, float, bool) and (not isinstance(value, str) or bool(value.strip()))
+        valid_source = row.get('source') == requirement['source']
+        expected = requirement.get('equals')
+        valid_value = 'equals' not in requirement or (type(value) is type(expected) and value == expected)
+        if len(matches) != 1:
+            status = '重复' if matches else '未记录'
+        elif not value_valid:
+            status = '观察值无效'
+        elif not valid_source:
+            status = '来源不符'
+        elif not valid_value:
+            status = '观察值不符'
+        else:
+            status = '已记录'
+        result.append({'id': requirement['id'], 'label': scrub_text(requirement['label'], cfg),
+                       'expected_source': scrub_text(requirement['source'], cfg), 'status': status,
+                       'source': scrub_text(row.get('source', ''), cfg)[:200],
+                       'value': scrub_text(value, cfg)[:200] if isinstance(value, str) else value})
+    return result
+
+
 def reconcile(binding, local_rows, remote_rows, public_url, cfg):
     """Produce a reportable row per spec assertion, plus any receipt discrepancies."""
     spec = binding['spec']
@@ -108,7 +142,9 @@ def reconcile(binding, local_rows, remote_rows, public_url, cfg):
                    **({'expected': scrub_text(check['value'], cfg)[:240]} if 'value' in check else {})}
                   for check in assertion.get('checks', [])]
         origin = next((m.get('expectation_origin') for m in methods.get(aid, []) if m.get('expectation_origin')), None)
+        proof = proof_evidence(assertion, matches, cfg) if not deferred else None
         rows.append({'id': aid, 'original_expectation': scrub_text(assertion['excel'], cfg), 'spec_checks': checks,
                      **({'expectation_origin': origin} if origin else {}),
+                     **({'proof': proof} if proof is not None else {}),
                      'reviewed_methods': methods.get(aid, []), 'status': status, 'observations': observations})
     return rows, problems

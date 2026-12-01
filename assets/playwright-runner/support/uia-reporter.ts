@@ -64,7 +64,7 @@ export default class UiaReporter implements Reporter {
       setup_started: result.attachments.some(a => a.name === 'uia-setup-started'),
       duration_ms: result.duration, retry: result.retry, errors, lifecycle,
       preparation_steps_ms: this.preparationSteps.get(test.id) ?? null,
-      assertions: (this.assertions.get(result) ?? []).map(row => ({...row, observations: this.observations(result, row.id)})),
+      assertions: (this.assertions.get(result) ?? []).map(row => ({...row, observations: this.observations(result, row.id), ...this.proofObservations(result, row.id)})),
       successful_steps: this.successfulSteps.get(result) ?? [],
       failed_step: this.failedSteps.get(result) ?? null,
       failure_stage: passed ? null : judged.failure_class === 'environment' ? 'environment' : /UIA_SAVE_NOT_PERSISTED/u.test(message) ? "save_not_persisted" : /UIA_ENVIRONMENT_BLOCKED/u.test(message) ? "environment_or_session" : /UIA_SETUP_FAILED/u.test(message) ? "data_preparation" : this.locatorNeverResolved(message) ? "locator_resolution" : /UIA_BUSINESS_FAILURE/u.test(message) ? "business_assertion" : "locator_or_timing",
@@ -84,6 +84,20 @@ export default class UiaReporter implements Reporter {
         typeof value === 'string' ? [this.clean(value).slice(0, 200)] :
           typeof value === 'boolean' || typeof value === 'number' && Number.isFinite(value) ? [value] : []);
     } catch { return []; }
+  }
+  private proofObservations(result: TestResult, id: string): { proof_observations?: unknown[] } {
+    const item = result.attachments.find(a => a.name === `uia-proof:${id}`);
+    if (!item?.body || item.body.length > 16000) return {};
+    try {
+      const rows: unknown = JSON.parse(item.body.toString());
+      if (!Array.isArray(rows)) return {};
+      return { proof_observations: rows.slice(0, 24).flatMap(row => {
+        if (!row || typeof row !== 'object' || typeof row.id !== 'string' || !/^[a-z][a-z0-9_.-]{0,63}$/u.test(row.id) || typeof row.source !== 'string') return [];
+        const value = row.value;
+        if (!(typeof value === 'string' || typeof value === 'boolean' || typeof value === 'number' && Number.isFinite(value))) return [];
+        return [{ id: row.id, source: this.clean(row.source).slice(0, 200), value: typeof value === 'string' ? this.clean(value).slice(0, 200) : value }];
+      }) };
+    } catch { return {}; }
   }
   private readBack(caseId: string | undefined): unknown {
     if (!caseId || !process.env.UIA_RESULTS_DIR) return null;

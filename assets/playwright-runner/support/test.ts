@@ -155,17 +155,26 @@ export const test = base.extend<{ caseContext: CaseContext; lifecycle: void; adm
 
 /** Keep business expectations separate from setup and automation failures. */
 type Observation = string | number | boolean;
-export async function businessAssertion(id: string, assertion: (observe: (value: unknown, slot?: number) => void) => Promise<void>): Promise<void> {
+type ProofSource = { id: string; source: string };
+export async function businessAssertion(id: string, assertion: (observe: (value: unknown, slot?: number, proof?: ProofSource) => void) => Promise<void>): Promise<void> {
   await test.step(`assert:${id}`, async () => {
     const observations = new Map<number, Observation>();
+    const proofObservations: { id: string; source: string; value: Observation }[] = [];
     let clean: ((value: unknown) => string) | undefined;
-    const observe = (value: unknown, slot = 0) => {
+    const observe = (value: unknown, slot = 0, proof?: ProofSource) => {
       if (!Number.isInteger(slot) || slot < 0 || slot >= 8) return;
+      let recorded: Observation | undefined;
       if (typeof value === 'string' && value.trim()) {
         clean ??= evidenceRedactor(loadConfig());
-        observations.set(slot, clean(value).slice(0, 200));
+        recorded = clean(value).slice(0, 200);
       } else if (typeof value === 'boolean' || typeof value === 'number' && Number.isFinite(value)) {
-        observations.set(slot, value);
+        recorded = value;
+      }
+      if (recorded === undefined) return;
+      observations.set(slot, recorded);
+      if (proof && /^[a-z][a-z0-9_.-]{0,63}$/u.test(proof.id) && typeof proof.source === 'string' && proof.source.trim()) {
+        clean ??= evidenceRedactor(loadConfig());
+        proofObservations.push({ id: proof.id, source: clean(proof.source).slice(0, 200), value: recorded });
       }
     };
     try { await assertion(observe); }
@@ -183,6 +192,9 @@ export async function businessAssertion(id: string, assertion: (observe: (value:
     } finally {
       if (observations.size) await test.info().attach(`uia-assertion:${id}`, {
         body: JSON.stringify([...observations.values()]), contentType: 'application/json',
+      }).catch(() => {});
+      if (proofObservations.length) await test.info().attach(`uia-proof:${id}`, {
+        body: JSON.stringify(proofObservations), contentType: 'application/json',
       }).catch(() => {});
     }
   });

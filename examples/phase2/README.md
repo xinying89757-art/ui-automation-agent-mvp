@@ -5,4 +5,4 @@
 YAML 与 run 内 case-spec 逐项相同；运行进度和证据仅以 run.json 及 reporter 为准。
 
 8 条样本首轮 lint 8/8；跨用例无相同 checks，全部断言引用 Excel 完整原文行。
-真实回放、环境缺口与分组文件清单见 [验证报告](../../docs/phase2-verification.md)。
+真实回放、环境缺口与分组文件清单见 [验证报告](../../docs/history/phase2-verification.md)。

@@ -93,4 +93,4 @@ node /path/to/remote-checks/check.mjs
 
 runner 路径前缀为 `assets/playwright-runner/`；契约在 `examples/phase2/<case-id>/case-spec.{yaml,md}`，生成脚本在 runner 的 `tests/generated/<case-id>.spec.ts`。不要加入 `.auth/`、runs、原始 cases.xlsx。
 
-交付：[中文报告](/workspace/uia-dev/runs/GO-34d53c906f14/reports/index.html)、[恢复证据](/workspace/uia-dev/runs/GO-34d53c906f14/evidence/remote-restore-2026-10-22T02-54-15.803542+00-00.json)、[资产审核差异](/workspace/uia-dev/runs/GO-34d53c906f14/reports/asset-review.json)、[审核说明](/workspace/uia-dev/docs/phase4-asset-review.md)。资产候选使用项目 [uia-runtime-feedback-reviewer](/workspace/uia-dev/.agents/skills/uia-runtime-feedback-reviewer/SKILL.md) 生成，未长期回写。
+交付：[中文报告](/workspace/uia-dev/runs/GO-34d53c906f14/reports/index.html)、[恢复证据](/workspace/uia-dev/runs/GO-34d53c906f14/evidence/remote-restore-2026-10-22T02-54-15.803542+00-00.json)、[资产审核差异](/workspace/uia-dev/runs/GO-34d53c906f14/reports/asset-review.json)、[审核说明](history/phase4-asset-review.md)。资产候选使用项目 [uia-runtime-feedback-reviewer](/workspace/uia-dev/.agents/skills/uia-runtime-feedback-reviewer/SKILL.md) 生成，未长期回写。

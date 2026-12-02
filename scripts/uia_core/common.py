@@ -325,7 +325,8 @@ def save(path, m):
     elif source_gaps and not any(c["work_status"] not in {"finished", "waiting_human"} for c in cases):
         m["status"] = "waiting_human"
     elif cases and all(c["work_status"] == "finished" for c in cases):
-        ready = all(m.get("delivery", {}).get(k) for k in ("json", "html", "xlsx", "scripts", "asset_diff"))
+        ready = (all(m.get("delivery", {}).get(k) for k in ("json", "html", "xlsx", "scripts", "asset_diff"))
+                 and not m.get('delivery', {}).get('scripts_warnings'))
         reviewed = all(c.get("feedback") for c in cases if c.get("result") == "passed")
         m["status"] = "completed" if ready and reviewed and not open_questions else "delivery_pending"
     elif cases and all(c["work_status"] in {"finished", "waiting_human"} for c in cases):
@@ -333,6 +334,18 @@ def save(path, m):
     else:
         m["status"] = "active"
     atomic_write(path, m)
+    if m.get('runner_layout') == 'isolated.v1':
+        import shutil
+        base = Path(path).parent.resolve()
+        for batch in m.get('batches', []):
+            if not batch.get('runtime_files_disposable'):
+                continue
+            relative = Path(batch.get('directory', ''))
+            if len(relative.parts) != 2 or relative.parts[0] != 'batches' or relative.parts[1] != batch.get('id'):
+                continue
+            temporary = base / relative / 'snapshot/files'
+            if not temporary.is_symlink() and base in temporary.resolve().parents:
+                shutil.rmtree(temporary, ignore_errors=True)
 
 
 def reset_case(c, reason, stage="intent"):

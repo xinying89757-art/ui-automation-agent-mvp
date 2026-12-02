@@ -54,8 +54,9 @@ the project root, never from a particular user's global skill installation.
   `#backstage-innerpage`). Do not use `explore.mjs` in the default flow.
 - After import, run `uia.py bind-specs` to index existing `tests/*.spec.ts` first. Apply
   relevant HTML review decisions before executing either existing or new scripts.
-- Each run links to `assets/playwright-runner`; shared runtime fixes belong in that
-  working tree. Run-specific bindings stay under `runs/<id>/state/`.
+- New runs have a private runner under `runs/<id>/runner`, initialized from the maintained
+  `assets/playwright-runner`. Keep shared runtime fixes in that working tree and keep
+  run-specific scripts, samples and bindings in the run. Existing linked runners remain readable.
 - Daily runs default to `stability_passes: 1`. Locator and wait-only repairs do not
   reset delivery stability; assertion changes remain unreviewed until explicitly reviewed.
 - Named environments and their entry URLs/proxy rules are public project resources.

@@ -234,12 +234,21 @@ def require_rerunnable(m, case, base=None):
         old_cases = snapshot / 'cases.json'
         current_script = inside(base, case['registration']['script'])
         relative_script = current_script.relative_to((base / 'runner').resolve()).as_posix()
+        versions_file = snapshot / 'versions.json'
         prior_script = inside(snapshot / 'files', relative_script)
-        require(file_hash(old_cases) == batch.get('cases_snapshot_sha256') and old_cases.is_file() and
-                read_json(old_cases).get(cid, {}).get('spec') == read_yaml(spec_path(base, case)) and
-                prior_script.is_file() and
-                file_hash(prior_script) == read_json(snapshot / 'versions.json').get('files', {}).get(relative_script) and
-                assertion_signature(prior_script) == assertion_signature(current_script),
+        versions = read_json(versions_file) if versions_file.is_file() else {}
+        if batch.get('isolated_execution'):
+            recorded_signature = versions.get('assertion_signatures', {}).get(cid)
+            signature = assertion_signature(current_script)
+            unchanged = (versions_file.is_file() and file_hash(versions_file) == batch.get('versions_snapshot_sha256') and
+                         file_hash(current_script) == versions.get('files', {}).get(relative_script) and
+                         (digest(signature) if isinstance(recorded_signature, str) else signature) == recorded_signature)
+        else:
+            unchanged = (prior_script.is_file() and
+                         file_hash(prior_script) == versions.get('files', {}).get(relative_script) and
+                         assertion_signature(prior_script) == assertion_signature(current_script))
+        require(old_cases.is_file() and file_hash(old_cases) == batch.get('cases_snapshot_sha256') and
+                read_json(old_cases).get(cid, {}).get('spec') == read_yaml(spec_path(base, case)) and unchanged,
                 'Business failure rerun requires unchanged spec and assertions', cid)
     else:
         require(case.get('result') == 'passed' and case.get('work_status') == 'finished' and
@@ -255,6 +264,9 @@ def begin_batch(base, m, case_ids, headed=False, rerun=False):
     from .workflow import historical_intent_run
     require(not historical_intent_run(base, m), '历史 Intent 运行仅供查看，请使用原始项目版本复跑')
     require(not m.get("active_batch"), "Recover the active batch before starting another")
+    if m.get('runner_layout') == 'isolated.v1':
+        from .workflow import scaffold
+        scaffold(base)
     require(not m.get('initial_review_required') or m.get('human_review'), '请先提交 HTML 审核答复')
     refresh(base, m)
     if any(source.get('kind') for source in m.get('sources', [])):
@@ -355,7 +367,15 @@ def begin_batch(base, m, case_ids, headed=False, rerun=False):
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(inside(base / "runner", name), dest)
         require(file_hash(dest) == snapshot[name], "Dependency changed while capturing batch snapshot", name)
-    atomic_write(directory / "snapshot/versions.json", {"versions": versions, "files": snapshot})
+    isolated = m.get('runner_layout') == 'isolated.v1'
+    signatures = {}
+    if isolated:
+        from .metrics import assertion_signature
+        signatures = {c['case_id']: digest(assertion_signature(inside(base, c['registration']['script']))) for c in selected}
+        from .workflow import link_runner_modules
+        link_runner_modules(base / 'runner/node_modules', directory / 'snapshot/files/node_modules')
+    atomic_write(directory / "snapshot/versions.json", {"versions": versions, "files": snapshot,
+                                                         **({'assertion_signatures': signatures} if isolated else {})})
     atomic_write(directory / "snapshot/cases.json", {cid: bindings[cid] for cid in case_ids})
     knowledge_file = base / (m.get('knowledge_match') or {}).get('file', 'knowledge-match.json')
     knowledge_snapshot = directory / 'snapshot/knowledge-match.json'
@@ -408,6 +428,9 @@ def begin_batch(base, m, case_ids, headed=False, rerun=False):
              "assertion_evidence_version": 1,
              "headed": bool(headed), "rerun": bool(rerun)}
     batch['cases_snapshot_sha256'] = file_hash(directory / 'snapshot/cases.json')
+    if isolated:
+        batch['isolated_execution'] = True
+        batch['versions_snapshot_sha256'] = file_hash(directory / 'snapshot/versions.json')
     if knowledge_snapshot.is_file():
         batch['knowledge_snapshot_sha256'] = file_hash(knowledge_snapshot)
     m["active_batch"] = batch
@@ -418,6 +441,16 @@ def begin_batch(base, m, case_ids, headed=False, rerun=False):
 def execute_process(base, batch, cfg):
     import threading
     directory = inside(base, batch["directory"])
+    working_runner = base / 'runner'
+    if batch.get('isolated_execution'):
+        versions_file = directory / 'snapshot/versions.json'
+        require(versions_file.is_file() and file_hash(versions_file) == batch.get('versions_snapshot_sha256'),
+                'Batch version record changed before execution')
+        working_runner = directory / 'snapshot/files'
+        for name, sha in read_json(versions_file).get('files', {}).items():
+            file = inside(working_runner, name)
+            require(working_runner.resolve() in file.parents and file.is_file() and file_hash(file) == sha,
+                    'Batch file changed before execution', name)
     cases_file = directory / "snapshot/cases.json"
     knowledge_overlay = Path(base) / "state/knowledge/llms-txt.json"
     env = dict(os.environ, UIA_BATCH_ID=batch["id"], UIA_CONFIG=str(directory / "config.json"),
@@ -449,7 +482,7 @@ def execute_process(base, batch, cfg):
     try:
         with (directory / "process.log").open("w", encoding="utf-8") as log:
             os.chmod(directory / "process.log", 0o600)
-            proc = subprocess.Popen(batch["command"], cwd=str(base / "runner"), env=env,
+            proc = subprocess.Popen(batch["command"], cwd=str(working_runner), env=env,
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                     text=True, start_new_session=os.name != "nt")
             atomic_write(directory / "process.json", {"pid": proc.pid, "batch_id": batch["id"], "started_at": now()})
@@ -472,6 +505,9 @@ def execute_process(base, batch, cfg):
                         os.killpg(proc.pid, signal.SIGKILL)
                     proc.wait()
                 raise
+            finally:
+                if proc.stdout:
+                    proc.stdout.close()
     finally:
         stop.set()
         writer.join(timeout=1)
@@ -575,6 +611,16 @@ def consume_batch(base, m, exit_code=None):
                 attempt['redacted_screenshot'] = str(shot_path.relative_to(base))
         prior = c["attempts"][-1] if c["attempts"] else None
         c["attempts"].append(attempt)
+        if batch.get('isolated_execution') and result == 'automation_failure':
+            # Keep a single repair baseline until this case has been repaired.
+            import shutil
+            relative_script = Path(batch['scripts'][cid]).relative_to('runner')
+            recorded = report_path.parent / 'snapshot/files' / relative_script
+            if recorded.is_file():
+                target = base / 'state/repair-baselines' / (cid + '.spec.ts')
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(recorded, target)
+                c['repair_baseline_script'] = target.relative_to(base).as_posix()
         if attempt["executed"] and not m.get("first_result_at"):
             m["first_result_at"] = now()
         c["result"] = result
@@ -639,6 +685,9 @@ def consume_batch(base, m, exit_code=None):
     if any(m["cases"][cid]["result"] == "passed" for cid in batch["case_ids"]):
         from .workflow import absorb_locators
         absorbed = absorb_locators(base, m)
+    if batch.get('isolated_execution'):
+        # The manifest and result must be committed before temporary files disappear.
+        batch['runtime_files_disposable'] = True
     return {"batch_id": batch["id"], "results": {cid: m["cases"][cid]["result"] for cid in batch["case_ids"]},
             "locators": absorbed, "next": "next"}
 

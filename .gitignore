@@ -1,9 +1,11 @@
 .venv/
 __pycache__/
 *.pyc
-node_modules/
+node_modules
 runs/
 .auth/
+.auth
+local-requests/
 .env
 *.local.yaml
 playwright-report/

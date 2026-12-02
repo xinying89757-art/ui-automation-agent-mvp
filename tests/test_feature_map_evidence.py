@@ -89,3 +89,33 @@ class FeatureMapEvidenceTests(unittest.TestCase):
         updated = knowledge.catalog('feature-map.yaml')['features']['link']
         self.assertEqual(updated['status'], 'verified')
         self.assertEqual(updated['verification']['map_sha256'], receipt['map_sha256'])
+
+    def test_nested_map_supports_reviewed_writeback(self):
+        nested = self.kb / 'features/link/map.md'
+        nested.parent.mkdir(parents=True)
+        self.map.rename(nested)
+        self.feature['map_file'] = 'features/link/map.md'
+        common.atomic_write(self.kb / 'feature-map.yaml',
+                            {'schema_version': 'uia-feature-map.v1', 'features': {'link': self.feature}}, as_yaml=True)
+        receipt = feature_maps.record(self.base, self.manifest, self.proof)
+        candidate = knowledge_review.propose(self.base, self.manifest, self.proposal(receipt))['candidate']
+        review_path = self.base / 'review.json'
+        review_path.write_text(json.dumps({'schema_version': 'uia-knowledge-review.v1', 'run_id': 'R',
+            'items': [{'id': 'link', 'version': candidate['version'], 'decision': 'approve'}]}))
+        knowledge_review.writeback(self.base, self.manifest, review_path)
+        updated = knowledge.catalog('feature-map.yaml')['features']['link']
+        self.assertEqual(updated['map_file'], 'features/link/map.md')
+        self.assertEqual(updated['verification']['map_sha256'], common.file_hash(nested))
+
+    def test_map_links_are_resolved_from_the_map_directory(self):
+        nested = self.kb / 'features/link/map.md'
+        nested.parent.mkdir(parents=True)
+        resource = self.kb / 'flows/entry.yaml'
+        resource.parent.mkdir(parents=True, exist_ok=True)
+        resource.write_text('label: entry\n')
+        nested.write_text('[entry](../../flows/entry.yaml)\n### F1 Open\n')
+        feature = dict(self.feature, map_file='features/link/map.md')
+        feature_maps.validate_entry(self.kb, feature, {'entry.editor'})
+        nested.write_text('[entry](../flows/entry.yaml)\n### F1 Open\n')
+        with self.assertRaisesRegex(common.UiaError, 'feature map link'):
+            feature_maps.validate_entry(self.kb, feature, {'entry.editor'})

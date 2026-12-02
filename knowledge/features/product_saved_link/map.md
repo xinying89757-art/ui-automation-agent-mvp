@@ -1,6 +1,6 @@
 # 产品描述中的已有链接
 
-适用范围为正式版内容管理、新版内容编辑器和本轮临时产品。请从已登录的内容管理后台开始计时。准备一个唯一产品名、一个可辨识的单词作为链接文字，以及初始和修改后的两个测试地址。可以参考[产品描述入口](../flows/entry-product-description-editor-entry.yaml)和[链接面板回读](../flows/experience-product-saved-link-panel-readback.yaml)。
+适用范围为正式版内容管理、新版内容编辑器和本轮临时产品。请从已登录的内容管理后台开始计时。准备一个唯一产品名、一个可辨识的单词作为链接文字，以及初始和修改后的两个测试地址。可以参考[产品描述入口](../../flows/entry-product-description-editor-entry.yaml)和[链接面板回读](../../flows/experience-product-saved-link-panel-readback.yaml)。
 
 ### F1 到达产品描述
 

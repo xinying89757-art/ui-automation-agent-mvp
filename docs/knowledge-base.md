@@ -2,6 +2,12 @@
 
 The catalog is split into `pages/`, `components/`, `flows/`, and `patterns/`, with a compact `index.yaml`. The index stores one-line metadata (`id`, page, route, frame, tags, version, status, verification date, summary, path and counters); payload details stay in per-record YAML files. `entries.yaml` and `page-map.yaml` remain the compatibility source during migration.
 
+Reviewed shared knowledge is maintained under the root `knowledge/`. The reviewed writeback
+also updates the executable catalogs needed in `assets/playwright-runner/knowledge/`.
+New isolated runs synchronize unchanged public runner files before execution; run-local
+overlays remain specific to that run. Feature map IDs link to shared entries, so a route
+used by several features has one maintained record.
+
 ## Query and pipeline
 
 Every `uia go` run queries knowledge before generating specs, asking questions, or exploring. Retrieval uses one replaceable `retrieval.select(case, budget)` seam: hard filters for page/frame/version/status, followed by keyword/BM25 ranking. No embeddings are used. It opens only ranked matching files; `needs_review`, `stale`, and `deprecated` items are excluded. Specs and exploration generators receive the per-case selected records and referenced interaction patterns, never the complete catalog.
@@ -39,7 +45,7 @@ Feature candidates use `kb propose` with `kind: feature`, the stable feature ID,
 
 ### Independent feature map check
 
-The pilot map is [editing a saved product link](../knowledge/features/product_saved_link.md).
+The pilot map is [editing a saved product link](../knowledge/features/product_saved_link/map.md).
 Its index row points to a Markdown file through `map_file`. A draft can guide an
 independent check, with evidence captured in the selected run. Its status is a
 record of the check and approval. The existing search and execution rules still

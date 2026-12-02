@@ -169,12 +169,18 @@ class RemoteChecksTests(unittest.TestCase):
         (folder/'case-spec.yaml').write_text(yaml.safe_dump({'steps':[{'id':'S2','verb':'defer_public','target':'public.llms.immediate'}],
           'assertions':[{'id':'A2','after':'S2','excel':'2. 公开文件立即显示新的网站概述。','checks':[{'op':'remote_file','target':'public.llms.immediate','value':{'op':'contains','value':'new overview'}}]}]}))
         self.m['cases']['C']['case_spec']='cases/C/case-spec.yaml'; self.m['config'].update(targets={'public':'https://example.test'},environment={'entry_url':'https://example.test'})
-        with patch.object(remote,'_clock_offset',return_value=23):
+        with patch.object(remote,'_clock_offset',return_value=23), \
+             patch.object(remote,'digest',return_value='13812345678'+'a'*53):
             armed=remote.arm_watch(self.base,self.m,'C',lead_minutes=0,watch_minutes=2,interval_ms=500)
         request=common.read_json(self.base/armed['request'])
         self.assertEqual(request['schema_version'],'uia-remote-watch.v1'); self.assertEqual(request['max_latency_seconds'],5)
         self.assertEqual(request['conditions'][0]['value'],'new overview'); self.assertNotIn('box_clock_offset_ms',request)
         self.assertEqual(self.m['remote_watches'][armed['watch_id']]['box_clock_offset_ms'],23)
+        sensitive=(folder/'case-spec.yaml').read_text().replace('new overview','13812345678')
+        (folder/'case-spec.yaml').write_text(sensitive)
+        with self.assertRaisesRegex(common.UiaError,'sensitive'):
+            remote.arm_watch(self.base,self.m,'C',lead_minutes=0,watch_minutes=2,interval_ms=500)
+        (folder/'case-spec.yaml').write_text(sensitive.replace('13812345678','new overview'))
         data=(folder/'case-spec.yaml').read_text().replace('new overview','$fixture.overview')
         (folder/'case-spec.yaml').write_text(data)
         with self.assertRaisesRegex(common.UiaError,'static'):

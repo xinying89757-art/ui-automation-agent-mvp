@@ -240,7 +240,9 @@ def arm_watch(base, m, cid, lead_minutes=20, watch_minutes=40, interval_ms=1000)
     prior = m['cases'][cid].get('attempts') or []
     if prior and isinstance(prior[-1].get('read_back'), dict):
         request['read_back'] = prior[-1]['read_back']
-    serialized = __import__('json').dumps(request, ensure_ascii=False)
+    # The ID is derived locally from a digest. Its hexadecimal digits can happen
+    # to contain a phone-shaped sequence, so scan the remaining request fields.
+    serialized = __import__('json').dumps({**request, 'watch_id': '[generated-id]'}, ensure_ascii=False)
     require(scrub_text(serialized, m['config']) == serialized, 'Watch request contains sensitive data')
     parsed_url = __import__('urllib.parse', fromlist=['urlsplit']).urlsplit(url)
     require(parsed_url.scheme in {'http', 'https'} and not parsed_url.username and not parsed_url.password and not parsed_url.query,

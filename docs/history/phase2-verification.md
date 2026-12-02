@@ -49,12 +49,12 @@ TC-0048 失败批次：`ee2e7cf7c7d4440b91d555d9ddafff5a`，清理验证通过�
 
 本地证据（runs 被 Git 忽略，进度仍以 run.json 为唯一来源）：
 
-- [原始首轮 lint](../runs/PHASE1-CHECK-20261021/evidence/phase2-first-lint.json)
-- [逐条运行结果](../runs/PHASE1-CHECK-20261021/reports/results.json)
-- [结果页面](../runs/PHASE1-CHECK-20261021/reports/index.html)
-- [集中审核 diff](../runs/PHASE1-CHECK-20261021/reports/asset-review.json)
-- [独立脚本包](../runs/PHASE1-CHECK-20261021/reports/scripts.zip)
-- [8 条可审阅样本](../examples/phase2/README.md)
+- [原始首轮 lint](../../runs/PHASE1-CHECK-20261021/evidence/phase2-first-lint.json)
+- [逐条运行结果](../../runs/PHASE1-CHECK-20261021/reports/results.json)
+- [结果页面](../../runs/PHASE1-CHECK-20261021/reports/index.html)
+- [集中审核 diff](../../runs/PHASE1-CHECK-20261021/reports/asset-review.json)
+- [独立脚本包](../../runs/PHASE1-CHECK-20261021/reports/scripts.zip)
+- [8 条可审阅样本](../../examples/phase2/README.md)
 
 ## 可拆分提交的文件组
 

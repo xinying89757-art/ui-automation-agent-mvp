@@ -1,7 +1,7 @@
 # Excel UI Automation for Codex
 
-在 Codex 中提供 Excel 测试用例和环境信息，由项目技能组织case-spec 编写、确定性生成、
-页面探索、分批执行、有限修复和稳定性验证，交付可以独立运行的 Playwright 工程。
+在 Codex 中提供 Excel 用例或文字需求、Bug 描述及环境信息，由项目技能组织人工审核、
+case-spec 编写、页面探索、分批执行和报告，交付可以复跑的 Playwright 工程。
 
 后台和编辑器预检必须通过；
 公开前台不可达只阻断会读取公开页的用例。站点域名要带 `http://` 或 `https://`，
@@ -39,7 +39,7 @@
 > 使用 $uia-orchestrator，继续运行 REQ-001，先告诉我已完成数量和需要我处理的问题。
 
 `.agents/skills/` 包含项目技能。`skills/spec-pathfinder/` 包含当前审核页模板和索引器。
-现有四个技能的 schema、模板和必要脚本也已纳入项目，无需本机全局技能。
+项目技能、schema、模板和必要脚本均保存在仓库内，无需本机全局技能。
 
 ## 环境准备
 
@@ -86,8 +86,8 @@ timeout 2h codex exec -m gpt-6-luna -c model_reasoning_effort=high -s workspace-
 
 ## 流程与人工交互
 
-Excel → 保留原文并检索知识 → HTML 集中审核 → case-spec → 探索未知目标 →
-有界面分批运行 → 报告 → 同版本复测。见 [case-spec 契约](docs/case-spec.md)。
+Excel 或文字需求 → 保留原文、检索 Feature Map 和知识 → HTML 集中审核 → case-spec →
+探索未知目标 → 有界面分批运行 → 报告和证据 → 同版本复测。见 [case-spec 契约](docs/case-spec.md)。
 
 - 审核页集中展示有歧义的预期和关键断言，原始用例可展开纠正。缺少条件只暂停相关用例。
 - Agent 先查资料和知识库，再探索入口和数据准备方法。探索没有新线索时向人提问，其他用例继续。
@@ -128,8 +128,8 @@ python3 scripts/uia.py status --run REQ-001
 ```
 
 Use `python3 scripts/uia.py snapshot --run REQ-001 --node editor` for one-shot,
-redacted page exploration. Each run links directly to `assets/playwright-runner`; its
-bindings remain in run-local state. The report writes `metrics.json` at the run root and
+redacted page exploration. New runs use a private runner initialized from the maintained
+`assets/playwright-runner`; their scripts and bindings remain in the run. The report writes `metrics.json` at the run root and
 shows it in the HTML/JSON report. Set broad editor mutation permission before `init` with
 `profile set --mutation-allowed --scope '*' --editor-data-restorable`; every changed
 record must have a verified restoration hook.
@@ -173,20 +173,11 @@ python3 scripts/uia.py validate
 python3 scripts/uia.py validate --run REQ-001
 ```
 
-## 可选生成器
+## 项目技能
 
-本仓库的日常路径是人读 Excel、直接写确定性 Playwright。下面两种生成器没有接进这次 llms.txt 实跑，
-因为现有编辑器控件已经能定位，接进来不会让未覆盖用例在这一轮变成可执行规格。
-
-- Playwright Test Agents（`npx playwright init-agents --loop=codex`，需要 Playwright 1.56+）：
-  适合全新模块还没有 spec 时，用 planner/generator 起草用例。healer 只能改定位和等待；
-  本仓库的 `support/heal.mjs` 会把改断言的提案标成疑似产品缺陷并且不写回 spec。
-  接入方式：在 runner 里单独生成草稿，人工确认预期后放进 `tests/*.spec.ts`，再走 `bind-specs`。
-- Midscene：只作为画布或视觉区域的后备。这个编辑器的预览是同源 iframe，不是 canvas，
-  不需要视觉模型。遇到真正的 canvas 时，再把 Midscene 的步骤限制在那一块，断言仍用 Playwright。
-
-重点覆盖不同 Excel 布局、跨工作表重名 ID、负向空值、公共流程复用、问题答复与恢复、
-中断恢复、数据清理失败隔离，以及代码修改后成功计数重置。
+日常提测使用 `uia-orchestrator`、`uia-case-spec` 和 `uia-runtime`。执行中发现有复用价值的
+经验时，可使用 `uia-runtime-feedback-reviewer` 生成待审核候选。旧脚本盘点和产品源码建库
+分别由 `uia-automation-asset-miner` 和 `uia-ui-profile-builder` 按需处理。
 
 新用例使用 case-spec。历史 Intent 运行保留原始数据与报告，需要复跑时检出原来的 Git 版本。资产盘点和产品源码知识构建作为专项工具使用。Xinying 已授权配置测试站自由修改、保存、发布；实际可行时恢复数据。
 

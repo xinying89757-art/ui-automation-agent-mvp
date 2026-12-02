@@ -232,7 +232,7 @@ class ProfilesTest(unittest.TestCase):
             self.assertIn('runner/network/gray.pac', names)
             self.assertIn('runner/scripts/check-environment.mjs', names)
             self.assertIn('runner/environments.json', names)
-            self.assertEqual(archive.read('runner/fixtures/sample.markdown'), b'# Portable sample')
+            self.assertNotIn('runner/fixtures/sample.markdown', names)
             self.assertNotIn('runner/fixtures/operator.json', names)
             self.assertNotIn('runner/fixtures/browser.json', names)
             self.assertNotIn('runner/fixtures/browser.json.meta.json', names)

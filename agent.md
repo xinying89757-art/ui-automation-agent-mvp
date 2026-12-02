@@ -6,8 +6,6 @@ Excel UI automation with [.agents/skills/uia-orchestrator/SKILL.md](.agents/skil
 See [README.md](README.md) for installation and usage, [docs/workflow.md](docs/workflow.md)
 for stage routing, and [docs/interfaces.md](docs/interfaces.md) for CLI and artifact contracts.
 
-The original Intent v1.0, slim reuse plan v1.0, UI Knowledge, and Asset Registry remain
-the semantic sources. Progress is tracked only in runs/<run-id>/run.json.
-
-Historical TC_PD_001 is preserved as BLOCKED_BY_RUNTIME_INPUT; it has not been relabeled
-as a confirmed PASS. This implementation delivery has not been validated or accepted.
+Progress is tracked only in `runs/<run-id>/run.json`. Current runs use case-spec v1.
+Historical Intent and reuse plans remain readable for their original runs. Phase notes
+are indexed in [docs/history](docs/history/README.md).

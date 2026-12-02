@@ -29,12 +29,13 @@ class PhaseOneTest(unittest.TestCase):
             item.stop()
         self.temp.cleanup()
 
-    def test_run_uses_shared_runner_and_private_case_bindings(self):
+    def test_run_uses_private_runner_and_case_bindings(self):
         initialized = workflow.init("SHARED", self.profile)
         base = Path(initialized["run"]).parent
         result = workflow.scaffold(base)
-        self.assertTrue((base / "runner").is_symlink())
-        self.assertEqual((base / "runner").resolve(), self.root / "assets/playwright-runner")
+        self.assertFalse((base / "runner").is_symlink())
+        self.assertTrue((base / "runner/support/fixtures.ts").is_file())
+        self.assertNotEqual((base / "runner").resolve(), self.root / "assets/playwright-runner")
         self.assertTrue((base / "state/cases.json").is_file())
         self.assertEqual(result["next"], "bind_existing_specs_then_generate_final_scripts")
         self.assertEqual(common.read_json(initialized["run"])["config"]["execution"]["stability_passes"], 1)

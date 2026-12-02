@@ -142,7 +142,8 @@ class ProofEvidenceTests(unittest.TestCase):
             atomic_write(batch / 'config.json', {'environment': {'id': 'production'}})
             cases = batch / 'snapshot/cases.json'
             atomic_write(cases, {'C': {'spec': {'file_dependencies': ['tests/sample.md']}}})
-            atomic_write(batch / 'snapshot/versions.json', {'versions': {'C': 'v1'}, 'files': {
+            versions = batch / 'snapshot/versions.json'
+            atomic_write(versions, {'versions': {'C': 'v1'}, 'files': {
                 'tests/spec.ts': file_hash(files / 'tests/spec.ts'), 'tests/sample.md': file_hash(files / 'tests/sample.md')}})
             manifest = {'batches': [{'id': 'B', 'directory': 'batches/B', 'cases_snapshot_sha256': file_hash(cases)}]}
             attempt = {'batch_id': 'B', 'version': 'v1', 'script': 'runner/tests/spec.ts'}
@@ -151,6 +152,12 @@ class ProofEvidenceTests(unittest.TestCase):
             self.assertEqual(result['file_dependencies'][0]['sha256'], file_hash(files / 'tests/sample.md'))
             (files / 'tests/sample.md').write_text('tampered')
             self.assertIsNone(proof_batch_context(base, manifest, 'C', attempt)['file_dependencies'][0]['sha256'])
+            manifest['batches'][0]['versions_snapshot_sha256'] = file_hash(versions)
+            self.assertIsNone(proof_batch_context(base, manifest, 'C', attempt)['file_dependencies'][0]['sha256'])
+            (files / 'tests/spec.ts').unlink()
+            self.assertEqual(proof_batch_context(base, manifest, 'C', attempt)['script_sha256'], result['script_sha256'])
+            versions.write_text(versions.read_text() + '\n')
+            self.assertIsNone(proof_batch_context(base, manifest, 'C', attempt)['script_sha256'])
             cases.write_text('{}')
             self.assertEqual(proof_batch_context(base, manifest, 'C', attempt)['file_dependencies'], [])
 

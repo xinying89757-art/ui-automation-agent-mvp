@@ -50,6 +50,14 @@ def validate_entry(root, feature, knowledge_ids):
     status = feature.get('status', 'draft')
     require(isinstance(status, str) and status in STATUSES, 'Invalid feature map status')
     path = map_file(root, feature.get('map_file')) if 'map_file' in feature or status == 'verified' else None
+    if path:
+        for link in re.findall(r'(?<!!)\[[^\]]+\]\(([^)]+)\)', path.read_text(encoding='utf-8')):
+            target = link.split('#', 1)[0]
+            if not target or re.match(r'^[a-z][a-z0-9+.-]*:', target, re.I):
+                continue
+            resolved = (path.parent / target).resolve()
+            require(Path(root).resolve().parent in resolved.parents and resolved.is_file(),
+                    'Missing or invalid feature map link', link)
     verification = feature.get('verification')
     if status == 'verified' or verification is not None:
         require(isinstance(verification, dict), 'Verified feature requires a verification record')

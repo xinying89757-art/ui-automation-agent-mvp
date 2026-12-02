@@ -241,21 +241,27 @@ def proof_batch_context(base, manifest, case_id, attempt):
                 file_hash(cases_file) == batch.get('cases_snapshot_sha256')):
             return result
         result['spec_snapshot_sha256'] = batch['cases_snapshot_sha256']
-        spec = read_json(cases_file).get(case_id, {}).get('spec', {})
+        spec = read_json(cases_file).get(case_id, {}).get('spec') or {}
         versions = read_json(versions_file)
         files = versions.get('files', {})
         if versions.get('versions', {}).get(case_id) != attempt.get('version'):
             return result
+        recorded_manifest = file_hash(versions_file) == batch.get('versions_snapshot_sha256')
+
+        def recorded_hash(name):
+            recorded = files.get(name)
+            if not recorded:
+                return None
+            snapshot = inside(directory / 'snapshot/files', name)
+            if snapshot.is_file():
+                return recorded if file_hash(snapshot) == recorded else None
+            return recorded if recorded_manifest else None
+
         script = attempt.get('script') or ''
         if script.startswith('runner/'):
-            relative = script[len('runner/'):]
-            snapshot = inside(directory / 'snapshot/files', relative)
-            if snapshot.is_file() and files.get(relative) == file_hash(snapshot):
-                result['script_sha256'] = files[relative]
+            result['script_sha256'] = recorded_hash(script[len('runner/'):])
         for name in spec.get('file_dependencies', []):
-            snapshot = inside(directory / 'snapshot/files', name)
-            sha = file_hash(snapshot) if snapshot.is_file() else None
-            result['file_dependencies'].append({'path': name, 'sha256': sha if sha == files.get(name) else None})
+            result['file_dependencies'].append({'path': name, 'sha256': recorded_hash(name)})
     except (OSError, ValueError, TypeError, KeyError, UiaError):
         pass
     return result
@@ -362,12 +368,17 @@ def make_report(base, m, writeback=False, *, as_run=False):
                 verified_media_hashes.add(video['sha256'])
                 verified_media_hashes.update(frame['sha256'] for frame in frames)
                 videos.append({**video, 'checkpoints': frames})
+            context = proof_batch_context(base, m, c['case_id'], attempt)
+            verified_media_hashes.update(value for value in
+                [context.get('spec_snapshot_sha256'), context.get('script_sha256'),
+                 *(item.get('sha256') for item in context.get('file_dependencies', []))]
+                if value)
             assertion_attempts.append({'batch_id': attempt.get('batch_id'), 'evidence': attempt.get('evidence'),
                                        'version': attempt.get('version'), 'result': attempt.get('result'),
                                        'data_disposition': attempt.get('data_disposition'),
                                        'data_disposition_label': cleanup_label(attempt),
                                        'knowledge': batch_knowledge(base, m, c['case_id'], attempt.get('batch_id'), verified_uses),
-                                       'batch_context': proof_batch_context(base, m, c['case_id'], attempt),
+                                       'batch_context': context,
                                        'redacted_screenshot': attempt.get('redacted_screenshot'),
                                        'assertions': detail, 'errors': attempt.get('assertion_evidence_errors', []),
                                        'proof_review': '待复核' if gaps else '已记录' if detail and any(row.get('proof') is not None for row in detail) else '未评估', 'proof_gaps': gaps,
@@ -567,11 +578,15 @@ th{background:#23415a;color:white}a{color:#0069a3}pre{white-space:pre-wrap}secti
         if not record['assertion_attempts']:
             continue
         body += '<details class="proof-case"><summary>' + escape(record['case_id']) + ' · ' + escape(record['title']) + '</summary>'
+        shown_environments = set()
         for index, attempt in enumerate(reversed(record['assertion_attempts'])):
-            body += '<details class="proof-attempt"' + (' open' if index == 0 else '') + '><summary>' + ('最新批次' if index == 0 else '历史批次') + ' · ' + escape(zh(attempt.get('result'))) + ' · ' + escape(attempt['batch_id'] or '未记录') + '</summary>'
+            context = attempt['batch_context']
+            environment = context['environment']
+            latest = environment not in shown_environments
+            shown_environments.add(environment)
+            body += '<details class="proof-attempt"' + (' open' if latest else '') + '><summary>' + escape(environment) + ' · ' + ('该环境最新' if latest else '历史批次') + ' · ' + escape(zh(attempt.get('result'))) + ' · ' + escape(attempt['batch_id'] or '未记录') + '</summary>'
             metadata_html = '<details><summary>批次与版本</summary><p>' + escape(attempt['batch_id']) + ' · ' + link(attempt['evidence']) + '</p>'
             metadata_html += '<p>用例版本：' + escape(attempt.get('version') or '未记录') + '</p>'
-            context = attempt['batch_context']
             metadata_html += '<p>批次规格快照哈希：' + escape(context['spec_snapshot_sha256'] or '未记录') + '</p>'
             metadata_html += '<p>环境：' + escape(context['environment']) + ' · 脚本哈希：' + escape(context['script_sha256'] or '未记录') + ' · 产品部署版本：未知</p>'
             for dependency in context['file_dependencies']:
@@ -697,6 +712,7 @@ th{background:#23415a;color:white}a{color:#0069a3}pre{white-space:pre-wrap}secti
     (out / "index.html").write_text(scrub_text(body, m["config"], verified_hashes=verified_media_hashes), encoding="utf-8")
     runner = base / "runner"
     script_package = None
+    package_warnings = []
     if runner.exists() and not as_run:
         with zipfile.ZipFile(out / "scripts.zip", "w", compression=zipfile.ZIP_DEFLATED) as archive:
             from .bindings import case_bindings
@@ -734,15 +750,29 @@ th{background:#23415a;color:white}a{color:#0069a3}pre{white-space:pre-wrap}secti
             if m["config"].get("auth", {}).get("storage_state"):
                 protected.add(Path(m["config"]["auth"]["storage_state"] + ".meta.json").resolve())
             declared = set()
+            required_files = set()
+            from .workflow import code_files
             for case in m.get('cases', {}).values():
                 if case.get('case_spec'):
                     spec = read_yaml(inside(base, case['case_spec']))
                     declared.update(spec.get('file_dependencies', []))
+                if case.get('registration'):
+                    try:
+                        required_files.update(code_files(base, case['registration']))
+                    except (UiaError, OSError):
+                        package_warnings.append(str(case['case_id']) + ' 的脚本或依赖缺失，脚本包不能完整复跑。')
+                        script = (case.get('registration') or {}).get('script', '')
+                        if script.startswith('runner/'):
+                            required_files.add(script[len('runner/'):])
             for file in runner.rglob("*"):
                 rel = file.relative_to(runner)
                 if not file.is_file() or file.is_symlink() or file.resolve() in protected or any(part in {"node_modules", "results", ".auth", "test-results", "playwright-report"} for part in rel.parts):
                     continue
                 if file.name.startswith(".env") or file.name in {"cases.json", "auth.json", "storage-state.json", "error-context.md", "trace.zip", "playwright-results.json"} or ".local." in file.name:
+                    continue
+                # Request-specific tests, fixtures and samples are included only
+                # when a registered case actually depends on them.
+                if rel.parts[:1] in (('tests',), ('fixtures',)) and rel.as_posix() not in required_files and rel.as_posix() not in declared:
                     continue
                 if str(rel) in declared:
                     content = file.read_bytes()
@@ -761,14 +791,21 @@ th{background:#23415a;color:white}a{color:#0069a3}pre{white-space:pre-wrap}secti
                     content = overlay.read_text(encoding="utf-8") if overlay and overlay.is_file() else file.read_text(encoding="utf-8")
                     archive.writestr("runner/" + str(rel), scrub_text(content, m["config"]))
         script_package = str((out / "scripts.zip").relative_to(base))
+        if package_warnings:
+            warning_html = '<p class="proof-alert">' + escape('；'.join(package_warnings)) + '</p>'
+            (out / 'index.html').write_text(scrub_text(body.replace('</html>', warning_html + '</html>'),
+                                                       m['config'], verified_hashes=verified_media_hashes), encoding='utf-8')
     m["delivery"] = {"json": str((out / "results.json").relative_to(base)),
                      "html": str((out / "index.html").relative_to(base)),
                      "xlsx": str((out / "results.xlsx").relative_to(base)),
                      "asset_diff": str((out / "asset-review.json").relative_to(base)),
                      "scripts": script_package, "generated_at": now()}
+    if package_warnings:
+        m['delivery']['scripts_warnings'] = package_warnings
+        payload['scripts_warnings'] = package_warnings
     from .workflow import pending_feedback_cases
     payload["delivery_complete"] = (bool(records) and all(c["work_status"] == "finished" for c in m["cases"].values())
-                                    and not payload["unresolved_sheets"] and (as_run or bool(script_package))
+                                    and not payload["unresolved_sheets"] and (as_run or bool(script_package) and not package_warnings)
                                     and (as_run or not payload["source_update_required"])
                                     and not any(q["status"] == "open" for q in m["questions"].values())
                                     and not (m.get('human_review') or {}).get('pending')

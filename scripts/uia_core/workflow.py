@@ -4,6 +4,8 @@ import copy
 import re
 import os
 import shutil
+import subprocess
+import tempfile
 from pathlib import Path
 
 from .checks import case_errors
@@ -30,10 +32,10 @@ def init(run_id, config_path):
     require(not (base / "run.json").exists(), "Run already exists; use status/next to resume")
     cfg = run_config(base, config_path)
     initial_specs = sorted("runner/" + str(p.relative_to(ROOT / "assets/playwright-runner")) for p in
-                           (ROOT / "assets/playwright-runner/tests").rglob("*.spec.ts"))
+                           shared_runner_files() if p.name.endswith('.spec.ts'))
     from .metrics import assertion_signature
     initial_assertions = {relative: assertion_signature(ROOT / "assets/playwright-runner" / Path(relative).relative_to("runner")) for relative in initial_specs}
-    m = {"schema_version": "uia-run.v1", "pipeline": "case-spec.v1", "run_id": run_id, "created_at": now(),
+    m = {"schema_version": "uia-run.v1", "pipeline": "case-spec.v1", "runner_layout": "isolated.v1", "run_id": run_id, "created_at": now(),
          "updated_at": now(), "config_path": str(Path(config_path).resolve()), "config": cfg,
          "config_hash": execution_config_fingerprint(cfg), "sources": [], "identity_map": {},
          "cases": {}, "archived_cases": [], "questions": {}, "exploration": [],
@@ -292,17 +294,106 @@ def bind(m, case_ids, flow_ids, fixture_ids, isolated):
 
 
 
+def shared_runner_files():
+    """List maintained runner files without copying another run's working scripts."""
+    source = ROOT / 'assets/playwright-runner'
+    ignored = {'node_modules', 'results', 'test-results', 'playwright-report', '.auth', '__pycache__'}
+    def usable(path):
+        return (path.is_file() and not path.is_symlink() and source.resolve() in path.resolve().parents
+                and not ignored.intersection(path.relative_to(source).parts)
+                and '.local.' not in path.name and not path.name.startswith('.env'))
+    try:
+        result = subprocess.run(['git', '-C', str(ROOT), 'ls-files', '-z', '--', 'assets/playwright-runner'],
+                                capture_output=True, check=False)
+    except FileNotFoundError:
+        result = None
+    if result and result.returncode == 0:
+        files = [ROOT / os.fsdecode(name) for name in result.stdout.split(b'\0') if name]
+        return [path for path in files if usable(path)]
+    return [path for path in source.rglob('*') if usable(path)]
+
+
+def link_runner_modules(source, target):
+    """Share installed packages, or copy them where symlinks are unavailable."""
+    if target.is_symlink() and not target.exists():
+        target.unlink()
+    if target.exists() or not source.is_dir():
+        return
+    try:
+        target.symlink_to(source.resolve(), target_is_directory=True)
+    except OSError:
+        shutil.copytree(source, target)
+
+
 def scaffold(base):
     dest = base / "runner"
     source = ROOT / "assets/playwright-runner"
-    if not dest.exists():
+    manifest_path = base / 'run.json'
+    isolated = manifest_path.is_file() and read_json(manifest_path).get('runner_layout') == 'isolated.v1'
+    if not dest.exists() and isolated:
+        # Build off to the side so an interrupted scaffold never looks complete.
+        base.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix='.runner-', dir=base) as temporary:
+            staged = Path(temporary) / 'runner'
+            staged.mkdir()
+            template_files = shared_runner_files()
+            for file in template_files:
+                relative = file.relative_to(source)
+                target = staged / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(file, target)
+            link_runner_modules(source / 'node_modules', staged / 'node_modules')
+            os.rename(staged, dest)
+            atomic_write(base / 'state/runner-template.json', {
+                str(file.relative_to(source)): file_hash(file) for file in template_files
+                if file.relative_to(source).parts[0] != 'tests'
+            })
+    elif not dest.exists():
+        # Historical runs retain the layout under which they were registered.
         dest.symlink_to(source, target_is_directory=True)
-    require(dest.is_symlink() and dest.resolve() == source.resolve(), "Run runner must point to the shared repository runner")
+    if isolated:
+        require(dest.is_dir() and not dest.is_symlink(), 'Isolated run requires a private runner directory')
+        link_runner_modules(source / 'node_modules', dest / 'node_modules')
+        baseline_file = base / 'state/runner-template.json'
+        if not baseline_file.is_file():
+            # Recover safely if creation stopped after installing the runner but
+            # before writing its bookkeeping. Never treat a changed file as shared.
+            baseline = {}
+            for file in shared_runner_files():
+                relative = file.relative_to(source)
+                if relative.parts[0] == 'tests':
+                    continue
+                target = dest / relative
+                if (not target.is_symlink() and dest.resolve() in target.resolve().parents and
+                        target.is_file() and file_hash(target) == file_hash(file)):
+                    baseline[relative.as_posix()] = file_hash(file)
+            atomic_write(baseline_file, baseline)
+        if baseline_file.is_file() and not read_json(manifest_path).get('active_batch'):
+            baseline = read_json(baseline_file)
+            for file in shared_runner_files():
+                relative = file.relative_to(source)
+                if relative.parts[0] == 'tests':
+                    continue
+                name = relative.as_posix()
+                target = dest / relative
+                previous = baseline.get(name)
+                latest = file_hash(file)
+                if target.is_symlink() or dest.resolve() not in target.resolve().parents:
+                    continue
+                if target.is_file() and (previous is None or file_hash(target) != previous):
+                    continue
+                if not target.exists() or latest != previous:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(file, target)
+                baseline[name] = latest
+            atomic_write(baseline_file, baseline)
+    else:
+        require(dest.is_symlink() and dest.resolve() == source.resolve(), 'Historical run requires the shared runner')
     state = base / "state/cases.json"
     if not state.exists():
         atomic_write(state, {})
-    return {"runner": str(source), "run_binding_file": str(state),
-            "dependencies_installed": (source / "node_modules/@playwright/test").is_dir(),
+    return {"runner": str(dest), "run_binding_file": str(state),
+            "dependencies_installed": (dest / "node_modules/@playwright/test").is_dir(),
             "next": "bind_existing_specs_then_generate_final_scripts"}
 
 

@@ -67,8 +67,10 @@ clicks; frame_hint applies only to later caller actions. Scope with `--frame '#b
 - Install declared dependencies and the required browser only when executing an authorized
   workflow. Call `run-batch` for every runnable case before escalating. Default worker
   count is one. One editor session is reused inside the batch; cases only reset the dialog.
-  Playwright retries are disabled. The command saves receipts, a `heartbeat.json`, code
-  snapshots and results, then absorbs passing locator hits.
+  Playwright retries are disabled. New runs keep scripts in their private runner. Each batch
+  executes fixed copies and records version hashes, then removes temporary execution files
+  after saving results. Historical snapshots remain available. The command saves receipts,
+  a `heartbeat.json` and results, then absorbs passing locator hits.
 - Wait with `python3 scripts/uia.py wait --run RUN`. It blocks on the heartbeat file.
   Do not decide that a batch died because a PID is invisible. Do not poll `status` in a
   loop for minutes, and do not classify the whole workbook as blocked in the first few

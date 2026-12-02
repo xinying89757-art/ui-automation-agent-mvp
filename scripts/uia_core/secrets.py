@@ -15,20 +15,29 @@ QUERY_SECRET = re.compile(r"(?i)(authorization|token|access_token|password)=[^&\
 EMAIL = re.compile(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}")
 PIN = re.compile(r"(PIN码[:：]\s*)\S+")
 PHONE = re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)")
+SHA256 = re.compile(r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])")
 QQ_UIN = re.compile(r"(?i)(uin=)\d+")
 QQ_TAIL = re.compile(r"(\[QQ\]\([^)\n]*\)):\s*\d+")
 TEL = re.compile(r"(?i)tel:\+?[\d-]{6,}")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
-def scrub_text(value, cfg=None):
+def scrub_text(value, cfg=None, *, verified_hashes=()):
     text = redact(str(value), cfg or {})
     text = JWT.sub("[REDACTED]", text)
     text = QUERY_SECRET.sub(r"\1=[REDACTED]", text)
     text = EMAIL.sub("[email]", text)
     text = PIN.sub(r"\1[REDACTED]", text)
     text = TEL.sub("tel:[REDACTED]", text)
-    text = PHONE.sub("[phone]", text)
+    if verified_hashes:
+        # Report addresses include generated file hashes that can contain a
+        # phone-shaped digit run. Exempt only hashes verified against media bytes.
+        spans = [match.span() for match in SHA256.finditer(text) if match[0] in verified_hashes]
+        text = PHONE.sub(lambda match: match[0] if any(
+            start <= match.start() and match.end() <= end for start, end in spans
+        ) else "[phone]", text)
+    else:
+        text = PHONE.sub("[phone]", text)
     text = QQ_UIN.sub(r"\1[REDACTED]", text)
     text = QQ_TAIL.sub(r"\1", text)
     text = ANSI.sub("", text)

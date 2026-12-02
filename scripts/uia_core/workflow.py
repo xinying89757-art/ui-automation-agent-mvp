@@ -451,7 +451,8 @@ def _case_version(base, m, c, *, catalog_override=None, overlay_override=None, i
                    "case_spec": file_hash(inside(base, c.get("case_spec", "__missing__"))),
                    "config": digest(relevant_config), "fixture": registration["fixture"],
                    "flow_ids": c["flow_ids"], "fixture_ids": c["fixture_ids"],
-                   **({'assertion_methods': methods} if methods else {})})
+                   **({'assertion_methods': methods} if methods else {}),
+                   **({'execution_answer_bindings': c['execution_answer_bindings']} if c.get('execution_answer_bindings') else {})})
 
 
 def case_version(base, m, c):
@@ -911,6 +912,15 @@ def next_task(base, m):
     from . import specs
     spec_cache = {c['case_id']: (read_yaml(specs.spec_path(base, c)) or {})
                   for c in available if specs.spec_path(base, c).is_file()}
+    from .review_page import current_execution_answers
+    stale_answers = {}
+    for case in available:
+        if not case.get('execution_answer_bindings'):
+            continue
+        try:
+            current_execution_answers(m, case, spec_cache.get(case['case_id']))
+        except UiaError as exc:
+            stale_answers[case['case_id']] = exc.details
     page_data, known_targets, entry_routes = navigation_catalog(base)
     missing_by_case = {}
     assessments = []
@@ -932,13 +942,18 @@ def next_task(base, m):
                 assessments.append({'case_id': c['case_id'], 'target': target, 'attempts': fresh,
                                     'attempt_evidence': evidence, 'duration_ms': sum(row.get('duration_ms', 0) for row in state['attempts'])})
     # Breadth first: runnable cases with complete specs go before any further exploration.
-    ready = [c for c in available if c['case_id'] not in unbound_reviews and c["work_status"] == "runnable" and
+    ready = [c for c in available if c['case_id'] not in unbound_reviews and c['case_id'] not in stale_answers and c["work_status"] == "runnable" and
              not fixture_blocked(m, c) and not missing_by_case.get(c['case_id']) and not script_todos(base, c)]
     if ready:
         if not m.get("preflight") or m["preflight"]["status"] != "passed":
             return {"action": "preflight", "skill": "uia-runtime", "case_ids": [c["case_id"] for c in ready]}
         limit = 1 if first_batch_pending(m) else budget
         return {"action": "run-batch", "skill": "uia-runtime", "case_ids": [c["case_id"] for c in ready[:limit]]}
+    if stale_answers:
+        cid = next(iter(stale_answers))
+        return {'action': 'spec', 'skill': 'uia-case-spec', 'case_ids': [cid],
+                'execution_answer': stale_answers[cid],
+                'instruction': '核对本用例的已答业务问题与当前断言，再使用 review-page bind-answer 绑定。'}
     if unbound_reviews:
         cid = next(iter(unbound_reviews))
         return {'action': 'spec', 'skill': 'uia-case-spec', 'case_ids': [cid],

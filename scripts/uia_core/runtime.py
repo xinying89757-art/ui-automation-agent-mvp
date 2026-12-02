@@ -217,12 +217,34 @@ def verified_knowledge_uses(base, batch, cid, successful_steps):
     return hits
 
 
-def require_rerunnable(m, case):
+def require_rerunnable(m, case, base=None):
     from .workflow import question_requires_human_answer
     cid = case['case_id']
-    require(case.get('result') == 'passed' and case.get('work_status') == 'finished' and
-            any(row.get('result') == 'passed' and row.get('executed') for row in case.get('attempts', [])),
-            'Rerun requires a finished passed case with execution evidence', cid)
+    attempts = case.get('attempts', [])
+    if case.get('result') == 'business_failure' and base is not None:
+        from .metrics import assertion_signature
+        from .specs import spec_path
+        from .common import read_yaml
+        attempt = attempts[-1] if attempts else {}
+        batch = next((row for row in m.get('batches', []) if row['id'] == attempt.get('batch_id')), {})
+        require(case.get('work_status') == 'finished' and attempt.get('executed') and
+                attempt.get('result') == 'business_failure' and attempt.get('cleanup_verified') and
+                batch.get('directory') and case.get('case_spec'), 'Rerun requires a verified prior failure', cid)
+        snapshot = inside(base, batch['directory']) / 'snapshot'
+        old_cases = snapshot / 'cases.json'
+        current_script = inside(base, case['registration']['script'])
+        relative_script = current_script.relative_to((base / 'runner').resolve()).as_posix()
+        prior_script = inside(snapshot / 'files', relative_script)
+        require(file_hash(old_cases) == batch.get('cases_snapshot_sha256') and old_cases.is_file() and
+                read_json(old_cases).get(cid, {}).get('spec') == read_yaml(spec_path(base, case)) and
+                prior_script.is_file() and
+                file_hash(prior_script) == read_json(snapshot / 'versions.json').get('files', {}).get(relative_script) and
+                assertion_signature(prior_script) == assertion_signature(current_script),
+                'Business failure rerun requires unchanged spec and assertions', cid)
+    else:
+        require(case.get('result') == 'passed' and case.get('work_status') == 'finished' and
+                any(row.get('result') == 'passed' and row.get('executed') for row in attempts),
+                'Rerun requires a finished passed case with execution evidence', cid)
     blocked = any(q.get('status') in {'open', 'deferred'} and cid in q.get('case_ids', []) and
                   question_requires_human_answer(q) for q in m.get('questions', {}).values())
     blocked |= any(cid in row.get('cases', []) for row in (m.get('human_review') or {}).get('pending', []))
@@ -275,7 +297,7 @@ def begin_batch(base, m, case_ids, headed=False, rerun=False):
             require(spec_file.is_file() and not review_binding_errors(base, c, spec_file),
                     '审核绑定的规格或用例来源已变化', c['case_id'])
         if rerun:
-            require_rerunnable(m, c)
+            require_rerunnable(m, c, base)
         else:
             require(c["work_status"] == "runnable", "Case is not runnable", c["case_id"])
         require(not fixture_blocked(m, c), "Fixture requires verified recovery", c["case_id"])
@@ -288,6 +310,12 @@ def begin_batch(base, m, case_ids, headed=False, rerun=False):
     from .bindings import case_bindings
     from .assertion_evidence import is_remote, remote_requirements
     bindings = case_bindings(base, m)
+    from .review_page import current_execution_answers
+    for c in selected:
+        selected_binding = bindings[c['case_id']]
+        answers = current_execution_answers(m, c, selected_binding.get('spec'))
+        if answers:
+            selected_binding['execution_answers'] = answers
     remote_cases = [cid for cid in case_ids if any(is_remote(a) for a in (bindings[cid].get('spec') or {}).get('assertions', []))]
     if remote_cases:
         from .specs import catalogs
@@ -514,6 +542,8 @@ def consume_batch(base, m, exit_code=None):
                    "evidence": batch["report"], "evidence_sha256": file_hash(report_path),
                    "executed": cid in by_id and row.get("playwright_status") not in {"skipped", None},
                    "setup_verified": prepared, "cleanup_verified": clean, "cleanup_pending": cleanup_pending,
+                   "data_disposition": lifecycle.get('data_disposition') if lifecycle.get('data_disposition') in
+                   {'retained', 'deleted', 'restored', 'unchanged'} else None,
                    "setup_started": row.get("setup_started", False),
                    "preparation_ms": lifecycle.get("preparation_ms"),
                    "preparation_steps_ms": row.get("preparation_steps_ms"),

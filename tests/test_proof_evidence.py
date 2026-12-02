@@ -5,10 +5,21 @@ from pathlib import Path
 from uia_core.assertion_evidence import proof_evidence, reconcile
 from uia_core.common import UiaError, atomic_write, file_hash
 from uia_core.proof_video import publish
-from uia_core.reports import proof_batch_context
+from uia_core.reports import batch_knowledge, cleanup_label, pending_preparation, proof_batch_context
+from uia_core.metrics import mid_run_interactions
+from uia_core.review_page import bind_answer, current_execution_answers
+from uia_core.secrets import scrub_text
 
 
 class ProofEvidenceTests(unittest.TestCase):
+    def test_verified_media_digest_keeps_its_path_without_exempting_phone_numbers(self):
+        digits = '139' + '0000' + '1234'
+        digest = 'a' * 30 + digits + 'b' * 23
+        path = f'proof-videos/batch/frame-{digest}.jpg'
+        content = f'{path} 联系方式 {digits}'
+        self.assertEqual(scrub_text(content, verified_hashes={digest}), f'{path} 联系方式 [phone]')
+        self.assertNotIn(digits, scrub_text(content))
+
     def test_missing_and_wrong_sources_and_values_are_reported(self):
         assertion = {'id': 'A1', 'excel': '保存后链接状态保持', 'checks': [{'op': 'visible'}],
                      'proof': [{'id': 'address', 'label': '原地址回填', 'source': '重开链接面板'},
@@ -61,6 +72,64 @@ class ProofEvidenceTests(unittest.TestCase):
             candidate.write_bytes(b'changed')
             with self.assertRaises(UiaError):
                 publish(base, manifest, 'C', 'B', 'A1', sha)
+
+    def test_business_answer_binds_only_to_selected_assertion_and_freezes_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory).resolve()
+            source = base / 'cases/C/case-spec.yaml'
+            source.parent.mkdir(parents=True)
+            a1 = {'id': 'A1', 'excel': 'PRD 预期', 'checks': [{'op': 'text', 'value': '3/3'}]}
+            a2 = {'id': 'A2', 'excel': '独立预期', 'checks': [{'op': 'visible'}]}
+            spec = {'assertions': [a1, a2]}
+            atomic_write(source, spec)
+            case = {'case_id': 'C', 'case_spec': str(source.relative_to(base))}
+            question = {'kind': 'product', 'status': 'answered', 'answer': '第三处',
+                        'answered_at': '2026-12-02T06:00:00+00:00', 'case_ids': ['C']}
+            run = {'cases': {'C': case}, 'questions': {'Q': question}, 'history': []}
+            bind_answer(base, run, 'C', 'Q', ['A1'])
+            bind_answer(base, run, 'C', 'Q', ['A1'])
+            self.assertEqual(len(run['history']), 1)
+            frozen = current_execution_answers(run, case, spec)
+            self.assertEqual(list(frozen), ['A1'])
+            self.assertEqual(len(frozen['A1']), 1)
+            question['answer'] = '回到首处'
+            with self.assertRaises(UiaError):
+                current_execution_answers(run, case, spec)
+            rows, _ = reconcile({'spec': spec, 'execution_answers': frozen}, [], [], '', {})
+            self.assertEqual(rows[0]['execution_answers'][0]['answer'], '第三处')
+            self.assertNotIn('execution_answers', rows[1])
+
+    def test_mid_run_business_question_counts_are_deduplicated(self):
+        run = {'batches': [{'started_at': '2026-12-02T06:00:00+00:00'}],
+               'interaction_events': [{'kind': 'mid_run_question', 'question_id': 'runtime'}] * 2,
+               'questions': {
+                   'earlier': {'kind': 'product', 'created_at': '2026-12-02T05:00:00+00:00'},
+                   'runtime': {'kind': 'product', 'created_at': '2026-12-02T06:01:00+00:00', 'status': 'answered'},
+                   'login': {'kind': 'login', 'created_at': '2026-12-02T06:02:00+00:00'},
+                   'explore': {'kind': 'exploration', 'status': 'open'},
+               }}
+        self.assertEqual(set(mid_run_interactions(run)), {'runtime', 'explore'})
+
+    def test_report_distinguishes_retrieval_data_disposition_and_pending_setup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory).resolve()
+            snapshot = base / 'batches/B/snapshot/knowledge-match.json'
+            snapshot.parent.mkdir(parents=True)
+            atomic_write(snapshot, {'features': {'C': [{'id': 'faq'}]}, 'matched': {'C': {'entry.product': {}}}})
+            run = {'batches': [{'id': 'B', 'directory': 'batches/B', 'knowledge_snapshot_sha256': file_hash(snapshot)}]}
+            self.assertEqual(batch_knowledge(base, run, 'C', 'B', []), {
+                'feature_matches': ['faq'], 'loaded_ids': ['entry.product'], 'verified_uses': []})
+            self.assertEqual(cleanup_label({'cleanup_verified': True}), '处置未记录 · 已核验')
+            self.assertEqual(cleanup_label({'cleanup_verified': True, 'data_disposition': 'retained'}), '保留 · 已核验')
+            preparation = base / 'evidence/preparation-product.json'
+            preparation.parent.mkdir()
+            atomic_write(preparation, {'reason': 'missing image'})
+            blocked = {'case_id': 'C', 'result': None, 'explore_attempts': [{
+                'purpose': '测试数据准备', 'result': 'failed', 'target': '图片', 'note': '缺少测试图片',
+                'evidence': str(preparation.relative_to(base)),
+            }]}
+            self.assertEqual(pending_preparation(blocked, run, base)[0]['reason'], '缺少测试图片')
+            self.assertEqual(pending_preparation({'case_id': 'D', 'result': None}, run, base), [])
 
     def test_batch_context_uses_only_matching_frozen_spec_and_sample(self):
         with tempfile.TemporaryDirectory() as directory:

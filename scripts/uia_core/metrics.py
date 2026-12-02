@@ -179,6 +179,22 @@ def exploration_counts(m):
                                         'p50': percentile(.50), 'p95': percentile(.95)}}
 
 
+def mid_run_interactions(m):
+    """Dedupe questions by ID and recover recorded business questions in older runs."""
+    questions = m.get('questions', {})
+    ids = {event.get('question_id') for event in m.get('interaction_events', [])
+           if event.get('kind') == 'mid_run_question'}
+    starts = [row['started_at'] for row in [*m.get('batches', []), m.get('active_batch') or {}]
+              if row.get('started_at')]
+    first_start = min(starts, default=None)
+    for qid, question in questions.items():
+        created = (question.get('previous_answers') or [{}])[0].get('created_at') or question.get('created_at')
+        if question.get('kind') == 'exploration' or (
+                question.get('kind') == 'product' and first_start and created and created >= first_start):
+            ids.add(qid)
+    return {qid: questions[qid] for qid in sorted(ids & questions.keys())}
+
+
 def calculate(base, m, final_report_at=None):
     cases = list(m.get("cases", {}).values())
     eligible = [case for case in cases if _eligible(case)]
@@ -218,8 +234,9 @@ def calculate(base, m, final_report_at=None):
                                      attempt.get('version') == case.get('version'))
         for attempt in case.get('attempts', []))]
     passed_cases = [case for case in executed_cases if case.get("result") == "passed"]
+    mid_run = mid_run_interactions(m)
     interventions = (sum(x.get("kind") == "checklist_answer" for x in m.get("interaction_events", []))
-                     + sum(x.get("kind") == "mid_run_question" for x in m.get("interaction_events", []))
+                     + len(mid_run)
                      + sum(x.get("kind") == "session_turn" and x.get("category") == "计划外" for x in m.get("interaction_events", [])))
     reviews = sum(x.get('kind') == 'human_review_submission' for x in m.get('interaction_events', []))
     if not reviews and m.get('human_review'):
@@ -229,7 +246,7 @@ def calculate(base, m, final_report_at=None):
     preparation = [a['preparation_ms'] + (a.get('preparation_steps_ms') or 0) for a in attempts if type(a.get('preparation_ms')) is int]
     execution = [max(0, a['duration_ms'] - a['preparation_ms'] - (a.get('preparation_steps_ms') or 0))
                  for a in attempts if type(a.get('duration_ms')) is int and type(a.get('preparation_ms')) is int]
-    answered = [q for q in m.get('questions', {}).values() if q.get('kind') == 'exploration' and q.get('status') == 'answered']
+    answered = [q for q in mid_run.values() if q.get('status') == 'answered']
     waits = [q['wait_seconds'] for q in answered if isinstance(q.get('wait_seconds'), (int, float))]
     hit = knowledge_hit_rate(base, m)
     rescued = m.get("rescued_by_midscene", 0)
@@ -245,7 +262,7 @@ def calculate(base, m, final_report_at=None):
         "checklist_answers": sum(x.get('kind') == 'checklist_answer' for x in m.get('interaction_events', [])),
         "checklist_questions": m.get('checklist_question_count', 0),
         "entry_question_count": m.get('entry_question_count', 0),
-        "mid_run_questions": sum(x.get('kind') == 'mid_run_question' for x in m.get('interaction_events', [])),
+        "mid_run_questions": len(mid_run),
         "mid_run_answers": len(answered),
         "human_review_submissions": reviews,
         "preparation_duration_ms": sum(preparation) if preparation else None,

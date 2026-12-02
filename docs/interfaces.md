@@ -359,6 +359,14 @@ review.json 包含复现、原始期望、实际失败、证据和受限脱敏�
 
 `case-spec.v1` 的断言可声明 `proof` 数组。每项包含稳定的 `id`、给审阅者看的 `label` 和描述采集对象的 `source`，可选 `equals` 指定需要核对的实际值。执行脚本在同一次采集中使用 `observe(value, slot, {id, source})`，槽位为 0–7。规格和脚本均进入批次快照，报告依据该批次的规格核对每项的来源、值、缺失与重复。证据不满足时显示「证据不足，待复核」，不改写批次原判定。旧记录没有来源时显示未记录。声明的来源仍需结合实际操作和视频核对。
 
-`recordProofVideo(page, region, assertionId, action, clipId?)` 从已登录页面的指定区域采集关键操作。它将帧保留在内存，编码的视频暂存在本次运行的 `proof-video-quarantine`，不会自动展示。人工或 Agent 检查完整片段不含凭据、私人信息或无关页面后，使用 `uia.py proof-video --run RUN --case CASE --batch BATCH --assertion A1 --sha256 HASH [--clip ID]` 发布。命令核验批次、断言和视频字节哈希。报告只展示已发布且哈希仍一致的视频。录制失败不改变业务断言，未发布时报告显示未采集或未检查。仅录制专用测试数据，禁止把登录过程或账户页面放进录制区域。
+重点通过场景和需复核的失败场景可以调用 `recordProofVideo(page, region, assertionId, async checkpoint => { … }, clipId?)`。从已登录页面的指定测试区域开始采集，关键状态出现时调用 `await checkpoint('画面说明')`。回放会在检查点停留。录制区域变大或缩小时，每帧保留原始比例，以留白补齐视频画布。断言失败仍尽量保存已录画面，业务异常照常抛出。只录制专用测试数据及相关控件。
+
+片段与检查点先留在 `proof-video-quarantine`。人工或 Agent 检查完整视频和所有检查点的内容与操作覆盖后，使用 `uia.py proof-video --run RUN --case CASE --batch BATCH --assertion A1 --sha256 HASH [--clip ID]` 发布。报告核验媒体的字节哈希，显示时长、独立打开及下载入口，并在「关键画面」中显示检查点。历史短片标明操作覆盖未核验。采集不完整时显示待复核。
+
+运行中已回答的业务问题可通过 `uia.py review-page bind-answer --run RUN --case CASE --review-id QUESTION --assertions A1` 关联相应断言。答复及断言内容变化时重新核对和绑定，批次只展示冻结时采用的决定。历史业务失败需要补充操作证据时，`run-batch --rerun` 校验失败批次的原规格、断言和清理证据。
+
+测试数据处置可由 fixture 的可选 `dataDisposition(state)` 返回 `retained`、`deleted`、`restored` 或 `unchanged`。仅在核验通过后记录，历史核验标志保留原样。
 
 视频由操作区域的采样帧按每秒 4 帧编码，采样和页面操作的实际耗时可能导致回放速度与真实速度不同；它适合观察状态变化，不能作为精确计时依据。超过 120 帧、区域离开视口或录制失败时，跳过视频并保留诊断，业务操作和断言照常执行。
+
+读回滚动位置、初始化后正文等需要先稳定的数据时，可用 `waitForStableObservation` 检查实际观察值。把就绪检查放在业务断言之前，并以已记录步骤标明等待失败。组合前置未齐全时，用 `exploration-log` 记录具体缺项和脱敏准备摘要。目的为「测试数据准备」且证据为 `evidence/preparation-*.json` 的未完成项可随报告查看。

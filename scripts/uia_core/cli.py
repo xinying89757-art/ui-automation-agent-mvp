@@ -95,13 +95,14 @@ def parser():
     proof_video.add_argument('--clip', default='')
     proof_video.add_argument('--sha256', required=True, help='Hash of the clip after visual inspection')
     review = commands.add_parser("review-page", help="Render and receive the human review workbench")
-    review.add_argument("action", choices=["render", "serve", "ingest", "ingest-prototype", "validate-plan", "apply-entry", "bind-case"])
+    review.add_argument("action", choices=["render", "serve", "ingest", "ingest-prototype", "validate-plan", "apply-entry", "bind-case", "bind-answer"])
     review.add_argument("--run", required=True)
     review.add_argument("--file", help="The JSON file downloaded from the review page (ingest only)")
     review.add_argument("--mapping", help="Explicit prototype review ID mapping JSON (ingest-prototype only)")
     review.add_argument("--case", help="Case affected by an entry decision")
     review.add_argument("--review-id", help="Reviewed entry ID matching the checklist entry")
     review.add_argument("--review-ids", nargs='+', help="Review decisions applied to this case spec")
+    review.add_argument("--assertions", nargs="+", help="Assertion IDs for bind-answer")
     review.add_argument("--review-source", choices=['current', 'prototype'], default='current')
     remote = commands.add_parser("remote-checks")
     remote.add_argument("action", choices=["ingest", "restore", "reevaluate", "arm-watch", "ingest-watch", "reevaluate-watch"])
@@ -348,6 +349,9 @@ def dispatch(args, path, m):
         if args.action == 'apply-entry':
             require(args.case and args.review_id and not args.file and not args.mapping, 'apply-entry requires --case and --review-id')
             return review_page.apply_entry(base, m, args.case, args.review_id, args.review_source)
+        if args.action == 'bind-answer':
+            require(args.case and args.review_id and args.assertions, 'bind-answer requires --case, --review-id and --assertions')
+            return review_page.bind_answer(base, m, args.case, args.review_id, args.assertions)
         if args.action == 'bind-case':
             require(args.case and args.review_ids and not args.file and not args.mapping, 'bind-case requires --case and --review-ids')
             return review_page.bind_case(base, m, args.case, args.review_ids, args.review_source)

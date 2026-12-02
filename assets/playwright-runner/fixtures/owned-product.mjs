@@ -85,6 +85,7 @@ async function cleanup(ctx, state) {
     if (await confirm.count() !== 1) throw new Error('Product deletion confirmation is not unique');
     await confirm.click();
     await links.waitFor({state:'detached',timeout:15000});
+    state.deleted = true;
   }
 }
 async function verifyCleanup(ctx, state) {
@@ -93,4 +94,5 @@ async function verifyCleanup(ctx, state) {
   const list = await productList(ctx);
   return await (await searchExact(list, state.name)).count() === 0;
 }
-export default {prepare, verifyPrepared, cleanup, verifyCleanup};
+export default {prepare, verifyPrepared, cleanup, verifyCleanup,
+  dataDisposition: state => state?.deleted ? 'deleted' : 'unchanged' };

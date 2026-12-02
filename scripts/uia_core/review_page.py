@@ -508,3 +508,50 @@ def bind_case(base, run, cid, review_ids, source='current'):
         run['cases'][cid]['review_binding']['approved_expectation'] = approved
     event(run, 'review_case_bound', case_id=cid, review_ids=review_ids, source=source)
     return {'case_id': cid, 'review_binding': run['cases'][cid]['review_binding'], 'next': 'generate_or_register_spec'}
+
+
+def bind_answer(base, run, cid, question_id, assertion_ids):
+    """Apply an answered business question to specific checked expectations."""
+    from .common import read_yaml
+    from .secrets import scrub_text
+    from .specs import spec_path
+    require(not run.get('active_batch'), 'Cannot bind an answer while a batch is active')
+    case = run['cases'].get(cid)
+    question = run.get('questions', {}).get(question_id, {})
+    require(case and cid in question.get('case_ids', []) and question.get('kind') == 'product' and
+            question.get('status') == 'answered', 'Expected an answered business question for this case')
+    value = question.get('answer')
+    require(isinstance(value, str) and value.strip() and scrub_text(value, run.get('config')) == value,
+            'Expected a text answer without sensitive content')
+    spec = read_yaml(spec_path(base, case))
+    assertions = {row['id']: row for row in spec['assertions']}
+    require(assertion_ids and len(set(assertion_ids)) == len(assertion_ids) and set(assertion_ids) <= set(assertions),
+            'Select distinct assertion IDs from this case')
+    bindings = case.setdefault('execution_answer_bindings', {})
+    changed = False
+    for aid in assertion_ids:
+        row = {'question_id': question_id, 'answer': value, 'answered_at': question.get('answered_at'),
+               'assertion_digest': digest(assertions[aid])}
+        current = bindings.setdefault(aid, {})
+        if current.get(question_id) != row:
+            current[question_id] = row
+            changed = True
+    if changed:
+        event(run, 'review_answer_bound', case_id=cid, question_id=question_id, assertion_ids=assertion_ids)
+    return {'case_id': cid, 'question_id': question_id, 'assertion_ids': assertion_ids}
+
+
+def current_execution_answers(run, case, spec):
+    bindings = case.get('execution_answer_bindings', {})
+    assertions = {row['id']: row for row in (spec or {}).get('assertions', [])}
+    result = {}
+    for aid, questions in bindings.items():
+        for qid, row in questions.items():
+            question = run.get('questions', {}).get(qid, {})
+            require(aid in assertions and digest(assertions[aid]) == row['assertion_digest'] and
+                    question.get('status') == 'answered' and question.get('answer') == row['answer'] and
+                    question.get('answered_at') == row['answered_at'],
+                    'Run-time answer binding is stale; review and bind the affected assertion again',
+                    {'case_id': case['case_id'], 'assertion_id': aid, 'question_id': qid})
+            result.setdefault(aid, []).append(row)
+    return result

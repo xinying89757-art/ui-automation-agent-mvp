@@ -23,7 +23,24 @@ test('readiness failures and wrong observed values produce distinct Playwright r
     fs.writeFileSync(path.join(directory, 'readiness.spec.mjs'), `
       import {test, expect} from ${runnerFile('node_modules/@playwright/test/index.mjs')};
       import {businessAssertion} from ${runnerFile('support/test.ts')};
+      import {waitForStableObservation} from ${runnerFile('flows/stable-observation.mjs')};
       import {waitForSavedLinkPanel} from ${runnerFile('flows/link-panel-readiness.mjs')};
+
+      test('[stable-scroll] waits for editor movement to settle and rejects a stalled step', async ({page}) => {
+        await page.setContent('<output aria-label="scroll position">0</output>');
+        const position = page.getByRole('status');
+        await position.evaluate(el => {
+          setTimeout(() => { el.textContent = '10'; }, 30);
+          setTimeout(() => { el.textContent = '20'; }, 60);
+          setTimeout(() => { el.textContent = '30'; }, 90);
+        });
+        const read = async () => Number(await position.textContent());
+        expect(await waitForStableObservation(read, {
+          ready: value => value > 0, stableMs: 100, timeoutMs: 1200, pollMs: 10,
+        })).toBe(30);
+        await expect(waitForStableObservation(read, {ready: value => value > 30, timeoutMs: 90, pollMs: 10}))
+          .rejects.toThrow('UIA_AUTOMATION_FAILURE');
+      });
 
       for (const [id, address] of [['hydrated', 'https://example.test/'], ['blank', null], ['wrong', 'https://wrong.test/']]) {
         test('[' + id + '] link panel', async ({page}, info) => {
@@ -50,7 +67,8 @@ test('readiness failures and wrong observed values produce distinct Playwright r
     const receipt = JSON.parse(fs.readFileSync(report, 'utf8'));
     assert.equal(receipt.complete, true);
     const rows = Object.fromEntries(receipt.cases.map(row => [row.case_id, row]));
-    assert.deepEqual(Object.keys(rows), ['hydrated', 'blank', 'wrong']);
+    assert.equal(rows['stable-scroll'].playwright_status, 'passed');
+    assert.deepEqual(Object.keys(rows), ['stable-scroll', 'hydrated', 'blank', 'wrong']);
     assert.equal(rows.hydrated.result, 'passed');
     assert.deepEqual(rows.hydrated.successful_steps, ['visible', 'data-ready']);
     assert.equal(rows.blank.result, 'automation_failure');

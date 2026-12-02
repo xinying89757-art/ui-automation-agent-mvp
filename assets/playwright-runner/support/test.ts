@@ -142,10 +142,15 @@ export const test = base.extend<{ caseContext: CaseContext; lifecycle: void; adm
           }), { mode: 0o600 });
         }
       }
+      let dataDisposition;
+      if (cleanupVerified) {
+        try { dataDisposition = hooks.dataDisposition?.(state ?? caseContext.fixtureState); }
+        catch { /* A reporting hook must not change the test verdict. */ }
+      }
       await info.attach('uia-lifecycle', { contentType: 'application/json', body: Buffer.from(JSON.stringify({
         case_id: caseContext.caseId, batch_id: caseContext.batchId,
         setup_verified: setupVerified, cleanup_verified: cleanupVerified, cleanup_pending: Boolean((caseContext as any).cleanupPending),
-        preparation_ms: preparationMs,
+        preparation_ms: preparationMs, data_disposition: dataDisposition,
         owner_marker: caseContext.ownerMarker, fixture_ids: entry.fixture_ids,
       })) });
       if (cleanupError) throw new Error(`UIA_CLEANUP_FAILED: ${String(cleanupError)}`);

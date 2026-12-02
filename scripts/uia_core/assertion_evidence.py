@@ -146,5 +146,7 @@ def reconcile(binding, local_rows, remote_rows, public_url, cfg):
         rows.append({'id': aid, 'original_expectation': scrub_text(assertion['excel'], cfg), 'spec_checks': checks,
                      **({'expectation_origin': origin} if origin else {}),
                      **({'proof': proof} if proof is not None else {}),
-                     'reviewed_methods': methods.get(aid, []), 'status': status, 'observations': observations})
+                     'reviewed_methods': methods.get(aid, []),
+                     **({'execution_answers': [{**entry, 'answer': scrub_text(entry['answer'], cfg)} for entry in answers]}
+                        if (answers := binding.get('execution_answers', {}).get(aid)) else {}), 'status': status, 'observations': observations})
     return rows, problems
